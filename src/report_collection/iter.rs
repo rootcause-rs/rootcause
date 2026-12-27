@@ -56,7 +56,7 @@ mod limit_field_access {
         /// 5. If `T = SendSync`: All contexts and attachments in the
         ///    [`RawReport`]s and all sub-reports must be `Send+Sync`.
         raw: core::slice::Iter<'a, RawReport>,
-        _context: PhantomData<Context>,
+        _context: PhantomData<fn(Context) -> Context>,
         _thread_safety: PhantomData<ThreadSafety>,
     }
 

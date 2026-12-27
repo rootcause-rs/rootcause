@@ -50,7 +50,7 @@ mod limit_field_access {
         /// 2. If `A` is a `Sized` type: The attachment embedded in the
         ///    [`RawAttachmentRef`] must be of type `A`.
         raw: RawAttachmentRef<'a>,
-        _attachment: PhantomData<Attachment>,
+        _attachment: PhantomData<fn(Attachment) -> Attachment>,
     }
 
     impl<'a, A: ?Sized> ReportAttachmentRef<'a, A> {
