@@ -3,19 +3,27 @@ use crate::{
     prelude::Report,
 };
 
-/// Converts between [`Report`] instances with different context types.
+/// Defines how a [`Report`] with the context `C` becomes a report with your own
+/// error type.
 ///
-/// Enables type-safe conversion from one report context to another, preserving
-/// the thread-safety marker. Used as a trait bound for
-/// [`context_to`](crate::Report::context_to) and
-/// [`ResultExt::context_to`](crate::result_ext::ResultExt::context_to),
-/// allowing ergonomic conversions between related error types. For one-off
-/// transformations, use [`context`](crate::Report::context) directly.
+/// Implement this for your error type, and then use
+/// [`ResultExt::context_to`](crate::result_ext::ResultExt::context_to) or
+/// [`Report::context_to`](crate::Report::context_to) wherever you need the
+/// conversion. If you only need it in one place, it is simpler to use
+/// [`context`](crate::Report::context) or
+/// [`context_transform`](crate::Report::context_transform) directly.
 ///
-/// Implementations typically use
-/// [`context_transform`](crate::Report::context_transform) or
-/// [`context`](crate::Report::context). See [`examples/context_methods.rs`] for
-/// comparison, and [`examples/thiserror_interop.rs`] for integration patterns.
+/// Those two methods are also what you normally use inside of the impl:
+///
+/// - [`context`](crate::Report::context) keeps the original error as a child of
+///   the new one.
+/// - [`context_transform`](crate::Report::context_transform) replaces the
+///   original error. Use it if your error type contains the original one, so
+///   that it is not shown twice.
+///
+/// See [`examples/context_methods.rs`] for a comparison of these methods, and
+/// [`examples/thiserror_interop.rs`] for how to use this trait together with
+/// `thiserror`.
 ///
 /// [`examples/context_methods.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/context_methods.rs
 /// [`examples/thiserror_interop.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/thiserror_interop.rs
@@ -23,37 +31,82 @@ use crate::{
 /// # Examples
 ///
 /// ```
-/// use rootcause::{ReportConversion, markers, prelude::*};
-/// # use std::io;
+/// use std::num::ParseIntError;
 ///
-/// # #[derive(Debug)]
+/// use rootcause::{ReportConversion, prelude::*};
+///
+/// #[derive(Debug)]
 /// enum AppError {
-///     Io(io::Error),
+///     InvalidNumber(ParseIntError),
 /// }
 /// # impl std::fmt::Display for AppError {
 /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-/// #         match self { AppError::Io(e) => write!(f, "IO error: {}", e) }
+/// #         let AppError::InvalidNumber(error) = self;
+/// #         write!(f, "invalid number: {error}")
 /// #     }
 /// # }
 ///
-/// // Using context_transform to preserve report structure
-/// impl<T> ReportConversion<io::Error, markers::Mutable, T> for AppError
+/// // Being generic over `T` makes this work for both `SendSync` and `Local` reports
+/// impl<T> ReportConversion<ParseIntError, markers::Mutable, T> for AppError
 /// where
 ///     AppError: markers::ObjectMarkerFor<T>,
 /// {
 ///     fn convert_report(
-///         report: Report<io::Error, markers::Mutable, T>,
+///         report: Report<ParseIntError, markers::Mutable, T>,
 ///     ) -> Report<Self, markers::Mutable, T> {
-///         report.context_transform(AppError::Io)
+///         // `AppError` contains the original error, so we do not need a new level
+///         report.context_transform(AppError::InvalidNumber)
 ///     }
 /// }
+///
+/// fn parse_port(input: &str) -> Result<u16, Report<AppError>> {
+///     let port: u16 = input.parse().context_to()?;
+///     Ok(port)
+/// }
+///
+/// let report: Report<AppError> = parse_port("http").unwrap_err();
+/// assert!(matches!(report.current_context(), AppError::InvalidNumber(_)));
+/// assert!(report.children().is_empty());
 /// ```
 pub trait ReportConversion<C: ?Sized, O, T>: ObjectMarkerFor<T> {
-    /// Converts a report with context `C` to a report with context `Self`.
+    /// Converts the report.
     ///
-    /// Called automatically by [`context_to`](crate::Report::context_to) and
-    /// [`ResultExt::context_to`](crate::result_ext::ResultExt::context_to).
-    /// Preserves the thread-safety marker `T`, returns [`Mutable`] ownership.
+    /// You normally call this through
+    /// [`context_to`](crate::result_ext::ResultExt::context_to).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::num::ParseIntError;
+    ///
+    /// use rootcause::{ReportConversion, prelude::*};
+    ///
+    /// #[derive(Debug)]
+    /// enum AppError {
+    ///     InvalidNumber(ParseIntError),
+    /// }
+    /// # impl std::fmt::Display for AppError {
+    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    /// #         let AppError::InvalidNumber(error) = self;
+    /// #         write!(f, "invalid number: {error}")
+    /// #     }
+    /// # }
+    /// # impl<T> ReportConversion<ParseIntError, markers::Mutable, T> for AppError
+    /// # where
+    /// #     AppError: markers::ObjectMarkerFor<T>,
+    /// # {
+    /// #     fn convert_report(
+    /// #         report: Report<ParseIntError, markers::Mutable, T>,
+    /// #     ) -> Report<Self, markers::Mutable, T> {
+    /// #         report.context_transform(AppError::InvalidNumber)
+    /// #     }
+    /// # }
+    ///
+    /// let report: Report<ParseIntError> = report!("http".parse::<u16>().unwrap_err());
+    /// // The same as `report.context_to::<AppError>()`
+    /// let report: Report<AppError> = AppError::convert_report(report);
+    /// assert!(matches!(report.current_context(), AppError::InvalidNumber(_)));
+    /// ```
     #[track_caller]
     fn convert_report(report: Report<C, O, T>) -> Report<Self, Mutable, T>;
 }

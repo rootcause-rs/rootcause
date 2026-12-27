@@ -1,62 +1,42 @@
 use crate::{markers, prelude::Report, report_collection::ReportCollection};
 
-/// Converts errors and reports into [`Report`] instances with specific
-/// thread-safety markers.
+/// Types that can be converted into a [`Report`].
 ///
-/// This trait is primarily used internally by the rootcause library for trait
-/// bounds in extension methods like
-/// [`ResultExt`](crate::result_ext::ResultExt). While it's available for direct
-/// use, most applications will find the [`report!`](crate::report!) macro more
-/// convenient for creating reports.
+/// This is the bound used by [`ResultExt`](crate::result_ext::ResultExt), so it
+/// decides which errors its methods work on. To create a report yourself, use
+/// [`report!`](crate::report!) instead.
 ///
-/// # Internal Usage
+/// It is implemented for:
 ///
-/// This trait enables generic conversions in methods like
-/// [`Result::context`](crate::result_ext::ResultExt::context), allowing them to
-/// accept various error types and convert them uniformly into reports.
-///
-/// # Automatic Implementations
-///
-/// This trait is automatically implemented for:
-/// - All types implementing [`std::error::Error`] (converts to new [`Report`])
-/// - Existing [`Report`] instances (performs identity or marker conversion)
-///
-/// # Thread Safety
-///
-/// The type parameter `T` specifies the desired thread-safety marker:
-/// - [`markers::SendSync`]: Report can be sent across threads
-/// - [`markers::Local`]: Report is restricted to the current thread
-///
-/// When converting from [`SendSync`](markers::SendSync) to
-/// [`Local`](markers::Local), the conversion always succeeds. Converting from
-/// [`Local`](markers::Local) to [`SendSync`](markers::SendSync) is only
-/// available if the context type is `Send + Sync`.
-///
-/// # Typical Usage
-///
-/// Most applications won't need to call this trait directly. Instead, consider:
-/// - Using [`report!`](crate::report!) to create reports from errors or strings
-/// - Using [`ResultExt`](crate::result_ext::ResultExt) methods to add context
-///   to `Result` types
-/// - Using the `From` trait for generic type conversions
+/// - All types that implement [`Error`](core::error::Error). This creates a new
+///   report, which runs the [report creation
+///   hooks](crate::hooks::report_creation) and records the location of the
+///   caller.
+/// - [`Report`]. The report is returned as it is, except that a
+///   [`SendSync`](markers::SendSync) report can become a
+///   [`Local`](markers::Local) one. There is no conversion in the other
+///   direction.
 ///
 /// # Examples
 ///
-/// Direct usage is possible, though the alternatives above are often more
-/// ergonomic:
+/// Accepting both errors and reports in your own function:
 ///
 /// ```
-/// use std::io;
+/// use std::num::ParseIntError;
 ///
 /// use rootcause::{IntoReport, prelude::*};
 ///
-/// // Direct usage
-/// let error: io::Error = io::Error::new(io::ErrorKind::NotFound, "file not found");
-/// let report: Report<io::Error> = error.into_report();
+/// fn log_error<E>(error: E) -> String
+/// where
+///     E: IntoReport<markers::SendSync>,
+/// {
+///     let report: Report<E::Context, E::Ownership> = error.into_report();
+///     report.format_current_context().to_string()
+/// }
 ///
-/// // Alternative using the macro (often more convenient)
-/// let error2: io::Error = io::Error::new(io::ErrorKind::NotFound, "config.toml");
-/// let report2: Report<io::Error> = report!(error2);
+/// let error: ParseIntError = "http".parse::<u16>().unwrap_err();
+/// assert_eq!(log_error(error), "invalid digit found in string");
+/// assert_eq!(log_error(report!("Invalid port")), "Invalid port");
 /// ```
 pub trait IntoReport<T> {
     /// The context type of the resulting report.
@@ -65,11 +45,18 @@ pub trait IntoReport<T> {
     /// The ownership marker of the resulting report.
     type Ownership: 'static;
 
-    /// Converts `self` into a [`Report`] with the specified thread-safety
-    /// marker.
+    /// Converts `self` into a [`Report`].
     ///
-    /// Most applications will find the [`report!`](crate::report!) macro more
-    /// convenient for creating reports.
+    /// # Examples
+    ///
+    /// ```
+    /// use rootcause::{IntoReport, prelude::*};
+    ///
+    /// let report: Report = report!("Invalid port");
+    /// // `Local` reports can be created from `SendSync` ones
+    /// let local: Report<markers::Dynamic, markers::Mutable, markers::Local> = report.into_report();
+    /// assert_eq!(local.format_current_context().to_string(), "Invalid port");
+    /// ```
     #[track_caller]
     #[must_use]
     fn into_report(self) -> Report<Self::Context, Self::Ownership, T>;
@@ -108,62 +95,57 @@ where
     }
 }
 
-/// Converts errors and reports into [`ReportCollection`] instances.
+/// Types that can be converted into a [`ReportCollection`].
 ///
-/// This trait is primarily used internally by the rootcause library for trait
-/// bounds. While it's available for direct use, most applications will find the
-/// `From` trait or iterator methods more convenient for creating collections of
-/// reports.
+/// This is the bound used by the `context` methods on
+/// [`ResultExt`](crate::result_ext::ResultExt), so that they also work on
+/// collections. To create a collection yourself, use
+/// [`collect_reports`](crate::prelude::IteratorExt::collect_reports) or
+/// [`ReportCollection::new`] instead.
 ///
-/// # Internal Usage
-///
-/// This trait provides trait bounds for generic conversions to
-/// [`ReportCollection`], similar to how [`IntoReport`] works for single
-/// reports.
-///
-/// # Automatic Implementations
-///
-/// This trait is automatically implemented for:
-/// - All types implementing [`std::error::Error`] (creates single-item
-///   collection)
-/// - [`Report`] instances (creates single-item collection)
-/// - [`ReportCollection`] instances (identity or marker conversion)
-///
-/// # Typical Usage
-///
-/// Most applications won't need to call this trait directly. Instead, consider:
-/// - Using iterator methods: `iter.map(|e| report!(e)).collect()`
-/// - Using `From` trait implementations for type conversions
-/// - Using [`ReportCollection::new()`] or builder methods
+/// It is implemented for [`ReportCollection`] and for everything that
+/// implements [`IntoReport`]. Anything that is not already a collection becomes
+/// a collection with a single report.
 ///
 /// # Examples
 ///
-/// Direct usage is possible, though the alternatives above are often more
-/// ergonomic:
+/// Accepting both a single error and several errors in your own function:
 ///
 /// ```
-/// use std::io;
-///
 /// use rootcause::{IntoReportCollection, prelude::*, report_collection::ReportCollection};
 ///
-/// // Direct usage
-/// let error: io::Error = io::Error::other("An error occurred");
-/// let collection: ReportCollection<io::Error> = error.into_report_collection();
-/// assert_eq!(collection.len(), 1);
+/// fn count_errors<E>(errors: E) -> usize
+/// where
+///     E: IntoReportCollection<markers::SendSync>,
+/// {
+///     errors.into_report_collection().len()
+/// }
 ///
-/// // Alternative using iterators (often more convenient for multiple errors)
-/// let errors: Vec<io::Error> = vec![io::Error::other("error 1")];
-/// let collection2: ReportCollection = errors.into_iter().map(|e| report!(e)).collect();
+/// let report: Report = report!("Invalid port");
+/// assert_eq!(count_errors(report), 1);
+///
+/// let reports: ReportCollection = [report!("Invalid host"), report!("Invalid port")]
+///     .into_iter()
+///     .collect();
+/// assert_eq!(count_errors(reports), 2);
 /// ```
 pub trait IntoReportCollection<T> {
     /// The context type of the resulting report collection.
     type Context: ?Sized + 'static;
 
-    /// Converts `self` into a [`ReportCollection`] with the specified
-    /// thread-safety marker.
+    /// Converts `self` into a [`ReportCollection`].
     ///
-    /// Most applications will find iterator methods or the `From` trait more
-    /// convenient for creating collections.
+    /// # Examples
+    ///
+    /// ```
+    /// use std::num::ParseIntError;
+    ///
+    /// use rootcause::{IntoReportCollection, report_collection::ReportCollection};
+    ///
+    /// let error: ParseIntError = "http".parse::<u16>().unwrap_err();
+    /// let reports: ReportCollection<ParseIntError> = error.into_report_collection();
+    /// assert_eq!(reports.len(), 1);
+    /// ```
     #[track_caller]
     #[must_use]
     fn into_report_collection(self) -> ReportCollection<Self::Context, T>;
