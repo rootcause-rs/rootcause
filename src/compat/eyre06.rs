@@ -279,6 +279,7 @@ pub trait IntoEyre {
     /// let report: Report = report!("failed");
     /// let eyre_err: eyre::Report = report.into_eyre();
     /// ```
+    #[track_caller]
     fn into_eyre(self) -> Self::Output;
 }
 
@@ -294,11 +295,16 @@ impl<T, C: ?Sized, O> IntoEyre for Result<T, Report<C, O>> {
     type Output = Result<T, eyre::Report>;
 
     fn into_eyre(self) -> Self::Output {
-        self.map_err(|r| r.into_eyre())
+        // `#[track_caller]` does not apply to closures, so this cannot use `map_err`
+        match self {
+            Ok(value) => Ok(value),
+            Err(report) => Err(report.into_eyre()),
+        }
     }
 }
 
 impl<C: ?Sized, O> From<Report<C, O, markers::SendSync>> for eyre::Report {
+    #[track_caller]
     fn from(report: Report<C, O, markers::SendSync>) -> Self {
         eyre::Report::new(ReportAsError(report.into_dynamic().into_cloneable()))
     }

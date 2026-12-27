@@ -308,6 +308,7 @@ pub trait IntoErrorStack<C: ?Sized> {
     /// let report: Report = report!("failed");
     /// let es_report: error_stack::Report<_> = report.into_error_stack();
     /// ```
+    #[track_caller]
     fn into_error_stack(self) -> Self::Output;
 }
 
@@ -323,11 +324,16 @@ impl<T, C: ?Sized, O> IntoErrorStack<C> for Result<T, Report<C, O, SendSync>> {
     type Output = Result<T, error_stack::Report<ReportAsError<C>>>;
 
     fn into_error_stack(self) -> Self::Output {
-        self.map_err(|e| e.into_error_stack())
+        // `#[track_caller]` does not apply to closures, so this cannot use `map_err`
+        match self {
+            Ok(value) => Ok(value),
+            Err(report) => Err(report.into_error_stack()),
+        }
     }
 }
 
 impl<C: ?Sized, O> From<Report<C, O, markers::SendSync>> for error_stack::Report<ReportAsError<C>> {
+    #[track_caller]
     fn from(report: Report<C, O, markers::SendSync>) -> Self {
         error_stack::Report::from(ReportAsError(report.into_cloneable()))
     }

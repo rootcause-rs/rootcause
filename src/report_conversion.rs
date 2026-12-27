@@ -54,5 +54,6 @@ pub trait ReportConversion<C: ?Sized, O, T>: ObjectMarkerFor<T> {
     /// Called automatically by [`context_to`](crate::Report::context_to) and
     /// [`ResultExt::context_to`](crate::result_ext::ResultExt::context_to).
     /// Preserves the thread-safety marker `T`, returns [`Mutable`] ownership.
+    #[track_caller]
     fn convert_report(report: Report<C, O, T>) -> Report<Self, Mutable, T>;
 }
