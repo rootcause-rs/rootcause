@@ -1,47 +1,11 @@
-//! Commonly used items for convenient importing.
+//! Commonly used items, imported with `use rootcause::prelude::*;`.
 //!
-//! The prelude module re-exports the most frequently used types, traits, and
-//! macros from the rootcause library. This allows you to import everything you
-//! need with a single use statement.
+//! - [`Report`], and the macros [`report!`], [`bail!`] and [`report_attachment!`]
+//! - [`ResultExt`] and [`IteratorExt`], which add methods to `Result` and iterators
+//! - [`IntoRootcause`], which converts errors from other libraries
+//! - The modules [`handlers`] and [`markers`]
 //!
-//! # Usage
-//!
-//! ```
-//! use rootcause::prelude::*;
-//!
-//! fn divide(a: i32, b: i32) -> Result<i32, Report> {
-//!     if b == 0 {
-//!         bail!("cannot divide by zero");
-//!     }
-//!     Ok(a / b)
-//! }
-//!
-//! fn main() {
-//!     let result: Result<i32, Report> = divide(10, 2);
-//!     assert_eq!(result.unwrap(), 5);
-//! }
-//! ```
-//!
-//! # What's Included
-//!
-//! This prelude includes:
-//!
-//! - **[`Report`]**: The main error reporting type
-//! - **[`ResultExt`]**: Extension methods for `Result` types
-//! - **[`IteratorExt`]**: Extension methods for iterators
-//! - **[`report!`]** and **[`bail!`]**: Macros for creating and returning
-//!   errors
-//! - **[`handlers`]**: Built-in error handlers for common scenarios
-//! - **[`markers`]**: Type markers for controlling report behavior
-//! - **[`report_attachment!`]**: Macro for attaching contextual data
-//! - **[`IntoRootcause`]**: Conversion trait for converting other kinds of
-//!   errors into [`Report`]s
-//!
-//! # When to Use the Prelude
-//!
-//! Use the prelude when you need standard error handling functionality without
-//! writing multiple import statements. For more specialized needs, import
-//! specific items directly from their respective modules.
+//! [`OptionExt`](crate::option_ext::OptionExt) is not included.
 
 pub use crate::{
     Report, bail, compat::IntoRootcause, handlers, iterator_ext::IteratorExt, markers, report,

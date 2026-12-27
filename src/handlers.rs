@@ -1,122 +1,77 @@
-//! Handlers that control how errors and attachments are formatted and
-//! displayed.
+//! Handlers decide how a context or an attachment is formatted.
 //!
-//! Handlers determine how context objects and attachments are formatted when
-//! displaying or debugging error reports. The rootcause library provides
-//! several built-in handlers that cover common use cases.
+//! Each context and attachment has a handler, which is chosen when it is created.
+//! Hooks can override it, see [`context_formatter`] and [`attachment_formatter`].
 //!
-//! # What Are Handlers?
+//! # Built-in handlers
 //!
-//! Handlers are types that implement the [`ContextHandler`] and/or
-//! [`AttachmentHandler`] traits. They define how to format your error contexts
-//! and attachments, including:
-//! - How to display an error context (via [`Display`](core::fmt::Display))
-//! - How to debug-format an error context (via [`Debug`](core::fmt::Debug))
-//! - How to navigate to the error's source (via
-//!   [`Error::source`](core::error::Error::source))
-//! - How to format attachments when they appear in reports
-//! - Formatting preferences (inline vs appendix, display vs debug)
+//! | Handler          | Output with `{}`          | Output with `{:?}`        | Shows sources |
+//! | ---------------- | ------------------------- | ------------------------- | ------------- |
+//! | [`Error`]        | `Display` of the value    | `Debug` of the value      | ✅            |
+//! | [`Display`]      | `Display` of the value    | `Debug` of the value      | ❌            |
+//! | [`struct@Debug`] | The name of the type      | `Debug` of the value      | ❌            |
+//! | [`Any`]          | The name of the type      | The name of the type      | ❌            |
 //!
-//! # Formatting Behavior
+//! The [`report!`](crate::report!) macro uses the first of these that supports the
+//! type of the context. In a generic function, this depends on the trait bounds.
+//! Methods such as [`context`] and [`attach`] always use [`Display`]. They have a
+//! variant that ends in `_custom`, where you can choose the handler.
 //!
-//! Handlers can control two aspects of formatting:
+//! # Custom handlers
 //!
-//! ## 1. Formatting Function Selection
+//! Implement [`ContextHandler`] or [`AttachmentHandler`] to write your own. In
+//! addition to the output, a handler can choose:
 //!
-//! The [`ContextHandler::preferred_formatting_style`] and
-//! [`AttachmentHandler::preferred_formatting_style`] methods allow handlers to
-//! specify whether they prefer [`Display`](core::fmt::Display) or
-//! [`Debug`](core::fmt::Debug) formatting when shown in a report. The default
-//! behavior is to match how the report itself is being formatted: when the
-//! report is displayed with `{}` the `display` method is used, and when it is
-//! debug-formatted with `{:?}` the `debug` method is used.
-//!
-//! All built-in handlers ([`Error`], [`Display`], [`struct@Debug`], [`Any`])
-//! use this default behavior.
-//!
-//! ## 2. Attachment Placement
-//!
-//! For attachments, handlers can also specify placement preferences via
-//! [`AttachmentFormattingStyle`]:
-//! - **Inline**: Rendered directly in the error chain
-//! - **InlineWithHeader**: Rendered inline but with a header (for multi-line
-//!   content)
-//! - **Appendix**: Rendered in a separate appendix section
-//! - **Opaque**: Not shown, but counted in a summary
-//! - **Hidden**: Not shown at all
-//!
-//! # Built-in Handlers
-//!
-//! ## [`Error`]
-//!
-//! For types implementing [`std::error::Error`](core::error::Error). Delegates
-//! to the type's [`Display`](core::fmt::Display),
-//! [`Debug`](core::fmt::Debug), and
-//! [`source`](core::error::Error::source) implementations. This is the
-//! default handler for error types.
-//!
-//! ## [`Display`]
-//!
-//! For types implementing [`Display`](core::fmt::Display) and
-//! [`Debug`](core::fmt::Debug). Useful for custom context types that aren't
-//! errors. Always returns `None` for `source`.
-//!
-//! ## [`struct@Debug`]
-//!
-//! For types implementing [`Debug`](core::fmt::Debug). Uses debug formatting
-//! for the `debug` method and shows "Context of type `TypeName`" for the
-//! `display` method. Useful for types that don't implement `Display`.
-//!
-//! ## [`Any`]
-//!
-//! For any type. Shows "An object of type TypeName" for both `display` and
-//! `debug`. Used when no other formatting is available.
-//!
-//! # When Handlers Are Selected
-//!
-//! Handlers are typically selected automatically by the
-//! [`report!`](crate::report!) macro based on the traits implemented by your
-//! context type. You can also specify a handler explicitly using
-//! [`Report::new_custom`](crate::Report::new_custom).
+//! - Whether the `Display` or `Debug` output is used in the report. By default,
+//!   this is the same as for the report itself.
+//! - For contexts, whether the chain of [sources](core::error::Error::source) is
+//!   shown.
+//! - For attachments, [where they are placed](AttachmentFormattingPlacement) and
+//!   in which order.
 //!
 //! # Examples
 //!
 //! ```
-//! use std::io;
+//! use std::{fmt, time::Duration};
 //!
-//! use rootcause::prelude::*;
+//! use rootcause::{handlers::AttachmentHandler, prelude::*};
 //!
-//! // Error handler (automatic for std::error::Error types)
-//! let io_err: io::Error = io::Error::new(io::ErrorKind::NotFound, "file.txt");
-//! let report: Report<io::Error> = report!(io_err);
+//! // `Duration` does not implement `Display`
+//! struct Seconds;
 //!
-//! // Display handler (automatic for Display + Debug types)
-//! let msg: String = "Configuration invalid".to_string();
-//! let report2: Report<String> = report!(msg);
+//! impl AttachmentHandler<Duration> for Seconds {
+//!     fn display(value: &Duration, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+//!         write!(f, "elapsed: {:.1} s", value.as_secs_f64())
+//!     }
+//!
+//!     fn debug(value: &Duration, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+//!         fmt::Debug::fmt(value, f)
+//!     }
+//! }
+//!
+//! let elapsed = Duration::from_millis(2500);
+//! let report: Report = report!("Query timed out").attach_custom::<Seconds, _>(elapsed);
+//! assert!(report.to_string().contains("elapsed: 2.5 s"));
 //! ```
+//!
+//! [`context_formatter`]: crate::hooks::context_formatter
+//! [`attachment_formatter`]: crate::hooks::attachment_formatter
+//! [`context`]: crate::prelude::ResultExt::context
+//! [`attach`]: crate::prelude::ResultExt::attach
 
 pub use rootcause_internals::handlers::{
     AttachmentFormattingPlacement, AttachmentFormattingStyle, AttachmentHandler,
     ContextFormattingStyle, ContextHandler, FormattingFunction,
 };
 
-/// Handler for types implementing [`std::error::Error`](core::error::Error).
+/// Formats a context with its `Display` and `Debug` impls, and shows its chain of
+/// [sources](core::error::Error::source).
 ///
-/// This handler delegates to the error type's existing implementations of
-/// [`Error::source`](core::error::Error::source),
-/// [`Display`](core::fmt::Display), and [`Debug`](core::fmt::Debug). This is
-/// the default handler for any type that implements the
-/// [`Error`](core::error::Error) trait.
+/// The default report formatter skips a source if its message is already part of the
+/// message above it. This is common with `{:?}`, because a derived `Debug` impl
+/// includes the source.
 ///
-/// The chain of sources is shown as part of the report. To change this, use a
-/// custom [`ContextHandler`] or a
-/// [`ContextFormatterHook`](crate::hooks::context_formatter::ContextFormatterHook).
-///
-/// # When to Use
-///
-/// This handler is automatically selected by the [`report!`](crate::report!)
-/// macro when you create a report from a type implementing
-/// [`std::error::Error`]. You rarely need to specify it explicitly.
+/// This handler can only be used for contexts.
 ///
 /// # Examples
 ///
@@ -125,11 +80,15 @@ pub use rootcause_internals::handlers::{
 ///
 /// use rootcause::prelude::*;
 ///
-/// let error: io::Error = io::Error::new(io::ErrorKind::NotFound, "config.toml");
-/// let report: Report<io::Error> = report!(error);
+/// #[derive(Debug, thiserror::Error)]
+/// #[error("Upload failed")]
+/// struct UploadError(#[source] io::Error);
 ///
-/// // The Error handler is used automatically, delegating to io::Error's Display
-/// assert!(format!("{}", report).contains("config.toml"));
+/// let error = UploadError(io::Error::other("quota exceeded"));
+/// // `context` would not show the source
+/// let report: Report<UploadError> =
+///     report!("Failed to delete old backups").context_custom::<handlers::Error, _>(error);
+/// assert!(report.to_string().contains("quota exceeded"));
 /// ```
 #[derive(Copy, Clone)]
 pub struct Error;
@@ -158,67 +117,11 @@ where
     }
 }
 
-/// Handler for types implementing [`Display`](core::fmt::Display) and
-/// [`Debug`](core::fmt::Debug).
+/// Formats a value with its `Display` and `Debug` impls.
 ///
-/// This handler delegates to the type's [`Display`](core::fmt::Display) and
-/// [`Debug`](core::fmt::Debug) implementations for formatting. This is suitable
-/// for custom context types that aren't errors but can be meaningfully
-/// displayed. The [`source`](ContextHandler::source) method always returns
-/// `None` since these types don't have error sources.
-///
-/// # When to Use
-///
-/// This handler is automatically selected for types that implement
-/// [`Display`](core::fmt::Display) and [`Debug`](core::fmt::Debug) but not
-/// [`std::error::Error`]. This is ideal for custom context types like
-/// configuration objects, request parameters, or descriptive messages.
-///
-/// ⚠️ When returning a `Result` value from `main`, the error will always be formatted
-/// with [`Debug`](core::fmt::Debug)-formatting, which results in `Debug`-formatting
-/// for attachments and contexts using this handler.
-///
-/// The [`Termination`](std::process::Termination) implementation
-/// for `Result` is unfortunately a blanket `impl` for every `Err`-return implementing
-/// `fmt::Debug`, and so [`Report`](crate::Report) can't override it. (This also means
-/// every other type is affected by this.)
-///
-/// However, this functionality is explicitly stated to be provided 'for convenience',
-/// and we believe that for a larger project, it is more likely that the user will
-/// want to directly handle any errors.
-///
-/// For smaller projects, see [`MainReport`](crate::compat::MainReport).
-///
-/// # Examples
-///
-/// ```
-/// use rootcause::prelude::*;
-///
-/// // String types use the Display handler
-/// let report: Report = report!("Operation failed");
-/// let output = format!("{}", report);
-/// assert!(output.contains("Operation failed"));
-///
-/// // Custom types with Display also use this handler
-/// #[derive(Debug)]
-/// struct Config {
-///     path: String,
-///     timeout: u32,
-/// }
-///
-/// impl std::fmt::Display for Config {
-///     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-///         write!(f, "Config[path={}, timeout={}]", self.path, self.timeout)
-///     }
-/// }
-///
-/// let config = Config {
-///     path: "settings.toml".to_string(),
-///     timeout: 30,
-/// };
-/// let report: Report<Config> = report!(config);
-/// assert!(format!("{}", report).contains("settings.toml"));
-/// ```
+/// Unlike [`Error`], this does not show the
+/// [source](core::error::Error::source) of the value.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Copy, Clone)]
 pub struct Display;
 
@@ -252,26 +155,9 @@ where
     }
 }
 
-/// Handler for types implementing [`Debug`](core::fmt::Debug).
+/// Formats a value with its `Debug` impl when the report is formatted with `{:?}`.
 ///
-/// This handler uses the type's [`Debug`](core::fmt::Debug) implementation for
-/// the `debug` method, but shows a generic message like "Context of type
-/// `TypeName`" for the `display` method. This is useful for types that have
-/// debug information but don't implement [`Display`](core::fmt::Display).
-///
-/// # When to Use
-///
-/// This handler is automatically selected for types that implement
-/// [`Debug`](core::fmt::Debug) but not [`Display`](core::fmt::Display). This is
-/// useful for internal data structures or types where displaying the full
-/// debug output as the primary message would be too verbose.
-///
-/// # Formatting Behavior
-///
-/// - **`display` method**: Shows "Context of type `TypeName`"
-/// - **`debug` method**: Uses the type's [`Debug`](core::fmt::Debug) implementation
-/// - **`source` method**: Always returns `None`
-/// - **Preferred formatting**: Same as requested formatting of the report.
+/// With `{}`, the output is the name of the type.
 ///
 /// # Examples
 ///
@@ -279,27 +165,14 @@ where
 /// use rootcause::prelude::*;
 ///
 /// #[derive(Debug)]
-/// struct InternalState {
-///     connection_count: usize,
-///     buffer: Vec<u8>,
+/// struct Headers {
+///     content_length: usize,
 /// }
 ///
-/// let state = InternalState {
-///     connection_count: 42,
-///     buffer: vec![1, 2, 3],
-/// };
-///
-/// let report: Report<InternalState> = report!(state);
-///
-/// // Display formatting shows a generic message with the type name
-/// let display_output = format!("{}", report);
-/// assert!(display_output.contains("InternalState"));
-/// assert!(!display_output.contains("connection_count")); // Details not shown
-///
-/// // Debug formatting uses the handler's `debug` method, which delegates to the
-/// // type's `Debug` impl — so the full state is shown.
-/// let debug_output = format!("{:?}", report);
-/// assert!(debug_output.contains("connection_count"));
+/// let headers = Headers { content_length: 0 };
+/// let report: Report = report!("Empty response").attach_custom::<handlers::Debug, _>(headers);
+/// assert!(format!("{report}").contains("Attachment of type"));
+/// assert!(format!("{report:?}").contains("Headers { content_length: 0 }"));
 /// ```
 #[derive(Copy, Clone)]
 pub struct Debug;
@@ -334,47 +207,21 @@ where
     }
 }
 
-/// Handler for any type, regardless of implemented traits.
-///
-/// This is the most generic handler, working with any type without requiring
-/// [`Display`](core::fmt::Display), [`Debug`](core::fmt::Debug), or
-/// [`Error`](core::error::Error) implementations. Both
-/// [`Display`](core::fmt::Display) and [`Debug`](core::fmt::Debug) output show
-/// "An object of type TypeName" using [`type_name`](core::any::type_name).
-///
-/// # When to Use
-///
-/// This handler is a fallback for types that don't implement any formatting
-/// traits. It's automatically selected when no more specific handler applies,
-/// or can be used explicitly when you want to hide the details of a type.
-///
-/// # Formatting Behavior
-///
-/// - **Display output**: "An object of type TypeName"
-/// - **Debug output**: "An object of type TypeName"
-/// - **Source**: Always returns `None`
+/// Formats a value of any type as the name of the type.
 ///
 /// # Examples
 ///
 /// ```
-/// use rootcause::{handlers, prelude::*};
+/// use rootcause::prelude::*;
 ///
-/// struct Opaque {
-///     secret: String,
-/// }
+/// #[derive(Debug)]
+/// struct ApiKey(String);
 ///
-/// let data = Opaque {
-///     secret: "password123".to_string(),
-/// };
-///
-/// // Use the Any handler explicitly to hide internal details
-/// let report: Report<Opaque, markers::Mutable, markers::SendSync> =
-///     Report::new_custom::<handlers::Any>(data);
-///
-/// // Only shows the type name, not the secret
-/// let output = format!("{}", report);
-/// assert!(output.contains("Opaque"));
-/// assert!(!output.contains("password123"));
+/// // The output only contains the type name. Use `downcast_inner` to read the key
+/// let key = ApiKey(String::from("s3cr3t"));
+/// let report: Report = report!("Unauthorized").attach_custom::<handlers::Any, _>(key);
+/// let output: String = format!("{report:?}");
+/// assert!(output.contains("ApiKey") && !output.contains("s3cr3t"));
 /// ```
 #[derive(Copy, Clone)]
 pub struct Any;
