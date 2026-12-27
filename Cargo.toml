@@ -48,7 +48,7 @@ derive_more = { version = "2.1.1", default-features = false, features = [
 ] }
 eyre = { version = "0.6.12", features = ["auto-install"] }
 indexmap = "2.14.0"
-reqwest = "0.13.4"
+reqwest = { version = "0.13.4", default-features = false }
 serde_json = "1.0.150"
 static_assertions = "1.1.0"
 thiserror = "2.0.18"

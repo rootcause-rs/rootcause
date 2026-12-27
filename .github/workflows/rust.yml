@@ -17,7 +17,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # The arm64 macOS runners often have no capacity, so we use Intel:
+        # https://github.com/actions/runner-images/issues/15291
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
         rust: ["1.89", stable, beta]
 
     runs-on: ${{ matrix.os }}
@@ -92,7 +94,7 @@ jobs:
       fail-fast: false
       matrix:
         # The windows miri support doesn't seem to be working well currently
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         # Run under both aliasing models. The two are not nested: some UB is
         # only caught by one model, so testing both maximizes coverage.
         borrow-model:
@@ -100,6 +102,9 @@ jobs:
             flags: ""
           - name: Tree Borrows
             flags: "-Zmiri-tree-borrows"
+        # Miri can interpret code for other targets, so this covers arm64 macOS
+        # without needing a macOS runner. An empty target means the host.
+        target: ["", "aarch64-apple-darwin"]
 
     runs-on: ${{ matrix.os }}
 
@@ -115,7 +120,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run tests with miri (${{ matrix.borrow-model.name }})
+        env:
+          CARGO_BUILD_TARGET: ${{ matrix.target }}
         run: |
+          # Cargo rejects an empty target
+          if [ -z "$CARGO_BUILD_TARGET" ]; then unset CARGO_BUILD_TARGET; fi
+
           export MIRIFLAGS="-Zmiri-strict-provenance ${{ matrix.borrow-model.flags }}"
           cargo miri test -p rootcause -p rootcause-internals -p rootcause-tracing -p rootcause-preformat --all-targets
           cargo miri test -p rootcause -p rootcause-internals -p rootcause-tracing -p rootcause-preformat --all-features --all-targets
