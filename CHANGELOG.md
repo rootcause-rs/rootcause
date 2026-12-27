@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed several issues in the default report formatter [#212](https://github.com/rootcause-rs/rootcause/issues/212):
+  - Contexts and attachments that format to an empty string now get their own line. Previously the attachments of an empty context looked like they belonged to its parent.
+  - Width and precision, as in `{report:.3}`, are no longer applied to each line.
+  - Reports with opaque or hidden attachments no longer have extra or dangling connectors.
+  - `source_chain_separator` is now placed right after the source chain, and `source_chain_omitted_formatting` is now used.
 - `rootcause-preformat` now preserves the source chain of contexts [#211](https://github.com/rootcause-rs/rootcause/issues/211).
 
 ### Removed

@@ -237,7 +237,7 @@ pub struct DefaultReportFormatter {
     pub source_chain_item_last_formatting: ItemFormatting,
 
     /// Formatting for the notice when source chain errors are omitted due to
-    /// depth limit
+    /// depth limit. The notice is always the last item of the source chain.
     pub source_chain_omitted_formatting: LineFormatting,
 
     /// Optional separator between the source chain and attachments/children
@@ -491,7 +491,7 @@ impl DefaultReportFormatter {
             ("  ", "\n"),
             ("  ", "\n"),
         ),
-        source_chain_omitted_formatting: LineFormatting::new("│ note: ", "\n"),
+        source_chain_omitted_formatting: LineFormatting::new("╰ note: ", "\n"),
         source_chain_separator: None,
         report_report_separator: "━━\n",
         report_appendix_separator: "\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n",
@@ -599,7 +599,7 @@ impl DefaultReportFormatter {
             ("  ", "\n"),
             ("  ", "\n"),
         ),
-        source_chain_omitted_formatting: LineFormatting::new("│ note: ", "\n"),
+        source_chain_omitted_formatting: LineFormatting::new("╰ note: ", "\n"),
         source_chain_separator: None,
         report_report_separator: "━━\n",
         report_appendix_separator: "\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n",
@@ -916,6 +916,11 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
             self.format_line(line_formatting, value_line)?;
             is_first = false;
         }
+        if is_first {
+            // Without a line for the empty value, whatever comes below it would
+            // look like it belongs to the previous item
+            self.format_line(&formatting.standalone_line, "")?;
+        }
         Ok(())
     }
 
@@ -926,7 +931,9 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
     ) -> fmt::Result {
         self.formatter.write_str(&self.line_prefix)?;
         self.formatter.write_str(line_info.prefix)?;
-        line.fmt(self.formatter)?;
+        // Using `line.fmt(self.formatter)` would apply the width and precision of
+        // the whole report to each line
+        write!(self.formatter, "{line}")?;
         self.formatter.write_str(line_info.suffix)?;
         Ok(())
     }
@@ -1001,19 +1008,6 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
         context_style: rootcause_internals::handlers::ContextFormattingStyle,
     ) -> fmt::Result {
         let has_children = !report.children().is_empty();
-        let has_attachments = !report.attachments().is_empty();
-
-        // Format source chain if enabled
-        let has_source_chain = if context_style.follow_source {
-            self.format_source_chain(
-                tmp_value_buffer,
-                report,
-                context_style,
-                has_attachments || has_children,
-            )?
-        } else {
-            false
-        };
 
         let mut opaque_attachment_count = 0;
         tmp_attachments_buffer.clear();
@@ -1042,6 +1036,22 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
         );
         tmp_attachments_buffer
             .sort_by_key(|(style, _attachment, _index)| core::cmp::Reverse(style.priority));
+        let has_opaque_attachments = opaque_attachment_count != 0;
+        let has_attachments = !tmp_attachments_buffer.is_empty() || has_opaque_attachments;
+
+        // Format source chain if enabled
+        if context_style.follow_source {
+            let has_more_data = has_attachments || has_children;
+            let has_source_chain =
+                self.format_source_chain(tmp_value_buffer, report, context_style, has_more_data)?;
+            if has_source_chain
+                && has_more_data
+                && let Some(source_chain_separator) = self.config.source_chain_separator
+            {
+                self.format_with_line_prefix(source_chain_separator)?;
+            }
+        }
+
         for (display_index, &(attachment_formatting_style, attachment, original_index)) in
             tmp_attachments_buffer.iter().enumerate()
         {
@@ -1055,11 +1065,11 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
                 attachment_formatting_style,
                 attachment,
                 parent,
-                is_last_attachment && !has_children,
+                is_last_attachment && !has_opaque_attachments && !has_children,
             )?;
         }
 
-        if opaque_attachment_count != 0 {
+        if has_opaque_attachments {
             let item_info = if has_children {
                 &self.config.notice_opaque_middle_formatting
             } else {
@@ -1076,13 +1086,6 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
                     },
                 ),
             )?;
-        }
-
-        if has_source_chain
-            && (has_attachments || has_children)
-            && let Some(source_chain_separator) = self.config.source_chain_separator
-        {
-            self.format_with_line_prefix(source_chain_separator)?;
         }
 
         if has_children && let Some(pre_child_separator) = self.config.pre_child_separator {
@@ -1282,17 +1285,9 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
                         remaining = remaining.and_then(|e| e.source());
                     }
 
-                    // The omitted notice is always the last item in the source chain subtree,
-                    // so we use a modified version with ╰ instead of ├
                     this.format_line(
-                        &this
-                            .config
-                            .source_chain_item_last_formatting
-                            .standalone_line,
-                        format_args!(
-                            "note: {} error(s) omitted from source chain.",
-                            omitted_count
-                        ),
+                        &this.config.source_chain_omitted_formatting,
+                        format_args!("{} error(s) omitted from source chain.", omitted_count),
                     )?;
                 }
 
