@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `DefaultReportFormatter` now populates the `AttachmentParent` argument when invoking `AttachmentFormatterHook::display`/`debug` (previously always `None`), exposing the parent report and the attachment's pre-sort index. [#163](https://github.com/rootcause-rs/rootcause/pull/163).
 
+### Fixed
+
+- Fixed a data race in `Report::try_into_mutable` when another thread had just dropped its clone of the report [#207](https://github.com/rootcause-rs/rootcause/issues/207).
+
 ### Removed
 
 - The `Deref<Target = dyn Error>` impls on `Report`, `ReportRef`, and `ReportMut` (added in 0.13.0), which broke type inference and interfered with `into_report()` and `Report::from(...)`. Use `as_dyn_error()` or the `AsRef<dyn Error>` impls instead [#189](https://github.com/rootcause-rs/rootcause/pull/189).
