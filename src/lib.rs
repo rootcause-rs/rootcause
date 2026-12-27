@@ -29,15 +29,16 @@
 //! functions: `Result<T, Report>`. The `?` operator converts other errors to
 //! reports. As a report is returned through your code, you can add to it:
 //!
-//! - Context, which says what the program was trying to do.
+//! - Context, which describes what went wrong at a higher level, such as "Failed to
+//!   read the user list".
 //! - Attachments, which are details such as a file path or a request ID.
 //!
-//! The report can be printed as a readable message, or inspected by code that
-//! handles the error.
+//! Both can be values of your own types, not only strings. You can print the report
+//! as a readable message, or handle the error in code, where the values still have
+//! their original types.
 //!
-//! The original error often lacks this information. For example, "No such file or
-//! directory" does not say which file is missing, or what the program needed it
-//! for. This function adds both:
+//! For example, the error "No such file or directory" does not say which file is
+//! missing, or what the program needed it for. This function adds both:
 //!
 //! ```
 //! use std::fs;
@@ -75,6 +76,8 @@
 //! The original error is at the bottom. [`context`] added the step above it, and
 //! [`attach`] added the path. By default, a report also contains the source
 //! location where each step was created.
+//!
+//! For a longer introduction, see the [`basic.rs`] example.
 //!
 //! # Structure of a report
 //!
@@ -128,8 +131,8 @@
 //! enum LoginError {
 //!     #[error("Wrong password")]
 //!     WrongPassword,
-//!     #[error("The account is locked")]
-//!     Locked,
+//!     #[error("The user database is unavailable")]
+//!     DatabaseUnavailable,
 //! }
 //!
 //! fn log_in(password: &str) -> Result<(), Report<LoginError>> {
@@ -143,13 +146,13 @@
 //! let report: Report<LoginError> = log_in("123456").unwrap_err();
 //! match report.current_context() {
 //!     LoginError::WrongPassword => println!("Try again"),
-//!     LoginError::Locked => println!("Contact support"),
+//!     LoginError::DatabaseUnavailable => println!("Try again later"),
 //! }
 //! # assert!(matches!(report.current_context(), LoginError::WrongPassword));
 //! ```
 //!
-//! Here, `?` only accepts a `LoginError`. Use [`context`] to convert other errors, as
-//! in `.context(LoginError::Locked)?`.
+//! Here, `?` only accepts a `LoginError`. Use [`context`] to add one on top of another
+//! error, such as `.context(LoginError::DatabaseUnavailable)?` after a failed query.
 //!
 //! See [`inspecting_errors.rs`] and [`typed_reports.rs`] for longer examples.
 //!
@@ -181,6 +184,8 @@
 //! - Returning all errors instead of only the first: [`IteratorExt`] and
 //!   [`ReportCollection`].
 //! - Inspecting and modifying reports: [`Report`].
+//! - Converting between types of reports, for example to clone one: [conversions of
+//!   `Report`](Report#conversions).
 //! - Returning a report from `main`: [`MainReport`], which prints it as in the
 //!   first example.
 //! - Changing how one value is formatted: [`handlers`].
@@ -190,7 +195,7 @@
 //!   crates](#companion-crates).
 //! - Converting to and from the errors of other libraries: [`compat`].
 //!
-//! The [examples directory] has complete programs. Start with [`basic.rs`].
+//! The [examples directory] has complete programs for many of these.
 //!
 //! # Report type parameters
 //!
@@ -198,13 +203,16 @@
 //! come back to this when you need something else. Each parameter is a choice
 //! between features that exclude each other:
 //!
-//! - The type of the context at the root. A report either has a known type, as in
-//!   `Report<LoginError>`, or accepts errors of any type.
-//! - The ownership. A report either can be modified, or can be cloned.
-//! - The thread safety. A report either can be sent to other threads, or can contain
-//!   values that are not `Send + Sync`.
+//! - The context at the root: [`Dynamic`] (the default) accepts errors of any type.
+//!   Use a specific type, as in `Report<LoginError>`, if callers need to handle the
+//!   error.
+//! - The ownership: [`Mutable`] (the default) reports can be modified. Use
+//!   [`Cloneable`] if you need the same report in several places.
+//! - The thread safety: [`SendSync`] (the default) reports can be sent to other
+//!   threads. Use [`Local`] if the report has to contain values that are not
+//!   `Send + Sync`, such as an `Rc`.
 //!
-//! See [`markers`] for how to choose.
+//! See [`markers`] for more details.
 //!
 //! # Features
 //!
@@ -230,6 +238,11 @@
 //!
 //! This library is inspired by [`anyhow`], [`thiserror`] and [`error-stack`].
 //!
+//! [`Dynamic`]: crate::markers::Dynamic
+//! [`Mutable`]: crate::markers::Mutable
+//! [`Cloneable`]: crate::markers::Cloneable
+//! [`SendSync`]: crate::markers::SendSync
+//! [`Local`]: crate::markers::Local
 //! [`context`]: crate::prelude::ResultExt::context
 //! [`attach`]: crate::prelude::ResultExt::attach
 //! [`ResultExt`]: crate::prelude::ResultExt
