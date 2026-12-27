@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rootcause-preformat` now preserves the source chain of contexts [#211](https://github.com/rootcause-rs/rootcause/issues/211).
 - `rootcause-tracing` now shows span fields that are recorded after the span was created [#213](https://github.com/rootcause-rs/rootcause/issues/213).
 - `rootcause-tracing` no longer panics when a subscriber has more than one `RootcauseLayer` [#213](https://github.com/rootcause-rs/rootcause/issues/213).
+- `rootcause-backtrace` now recognizes the paths of the standard library and of dependencies on Windows, so that their frames are filtered and their paths shortened as on other platforms [#226](https://github.com/rootcause-rs/rootcause/issues/226).
 - `rootcause-backtrace` no longer counts some omitted frames twice [#213](https://github.com/rootcause-rs/rootcause/issues/213).
 - `attach_backtrace` now respects `RUST_BACKTRACE=full` and `ROOTCAUSE_BACKTRACE=full_paths` [#213](https://github.com/rootcause-rs/rootcause/issues/213).
 - `report!` and `report_attachment!` now work when the context uses a name that is also used inside the macro, such as a type called `Wrap` [#213](https://github.com/rootcause-rs/rootcause/issues/213).
