@@ -41,7 +41,7 @@ impl ContextFormatterHook<reqwest::Error> for HideReqwestSources {
 
 #[tokio::main]
 async fn main() {
-    let result = make_request("https://this-domain-definitely-does-not-exist-12345.com")
+    let result = make_request("http://this-domain-definitely-does-not-exist-12345.com")
         .await
         .context("Failed to fetch user data");
 
