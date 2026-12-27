@@ -3,13 +3,17 @@
   - `rootcause-internals/Cargo.toml`
   - `rootcause-backtrace/Cargo.toml`
   - `rootcause-tracing/Cargo.toml`
+  - `rootcause-preformat/Cargo.toml`
   - `README.md`
+  - `rootcause-backtrace/README.md`
   - `rootcause-tracing/README.md`
+  - `rootcause-preformat/README.md`
 - Grep for the old version number
 - Update CHANGELOG.md, including the links at the bottom
 - Run `cargo update`
 - Commit changes to a branch and make a PR
 - Run `cargo publish --workspace --dry-run` on PR branch
+- Run the `Tests` workflow manually on the PR branch. This includes the slow Miri tests for `rootcause-backtrace`
 - Wait for CI and merge PR to main branch
 - Run `cargo login` if your token has expired
 - Run `cargo publish --workspace` on main branch

@@ -24,8 +24,12 @@ jobs:
         if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.conclusion != 'failure' }}
         run: echo "STATUS_MESSAGE=${{ github.event.workflow_run.conclusion }} ⁉️" >> $GITHUB_ENV
       - name: map-commit-message
+        # Do not use `${{ }}` for the message inside of the script. It would be
+        # executed as shell code.
+        env:
+          FULL_MESSAGE: ${{ github.event.workflow_run.head_commit.message }}
         run: |
-          echo "COMMIT_MESSAGE=${{ github.event.workflow_run.head_commit.message }}" | head -n1 >> $GITHUB_ENV
+          printf 'COMMIT_MESSAGE=%s\n' "${FULL_MESSAGE%%$'\n'*}" >> "$GITHUB_ENV"
       - name: send-message
         uses: Ilshidur/action-discord@master
         env:

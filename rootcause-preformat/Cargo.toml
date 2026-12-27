@@ -2,7 +2,7 @@
 name = "rootcause-preformat"
 version = "0.14.0"
 edition = "2024"
-license = "MIT/Apache-2.0"
+license = "MIT OR Apache-2.0"
 categories = ["rust-patterns"]
 keywords = ["error", "error-handling", "ergonomic", "library", "preformat"]
 description = "Preformatting support for the rootcause error reporting library"
