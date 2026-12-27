@@ -372,6 +372,25 @@ impl<'a> RawReportRef<'a> {
             vtable.strong_count(self)
         }
     }
+
+    /// Checks if this is the only reference to the inner [`triomphe::Arc`].
+    ///
+    /// If this returns `true`, then everything done through references that have
+    /// since been dropped, including on other threads, happens-before this call
+    /// returns. This is not the case when comparing
+    /// [`strong_count`](Self::strong_count) to `1`, so it cannot be used to
+    /// justify mutable access.
+    #[inline]
+    pub fn is_unique(self) -> bool {
+        let vtable = self.vtable();
+        // SAFETY:
+        // 1. The vtable returned by `self.vtable()` is guaranteed to match the data in
+        //    the `ReportData`.
+        unsafe {
+            // @add-unsafe-context: ReportData
+            vtable.is_unique(self)
+        }
+    }
 }
 
 /// A mutable lifetime-bound pointer to a [`ReportData`] that is guaranteed to
@@ -647,6 +666,7 @@ mod tests {
         let cloned_ref = cloned.as_ref();
 
         assert_eq!(report_ref.strong_count(), 2);
+        assert!(!report_ref.is_unique());
         assert_eq!(cloned_ref.strong_count(), 2);
 
         // Both should have same type and vtable
@@ -657,6 +677,7 @@ mod tests {
 
         // After dropping the strong count should go back down
         assert_eq!(report_ref.strong_count(), 1);
+        assert!(report_ref.is_unique());
     }
 
     #[test]
