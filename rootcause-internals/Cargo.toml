@@ -2,7 +2,8 @@
 name = "rootcause-internals"
 version = "0.14.0"
 edition = "2024"
-license = "MIT/Apache-2.0"
+license = "MIT OR Apache-2.0"
+rust-version = "1.89"
 description = "Internals for the rootcause crate"
 repository = "https://github.com/rootcause-rs/rootcause"
 

@@ -2,7 +2,7 @@
 name = "rootcause-tracing"
 version = "0.14.0"
 edition = "2024"
-license = "MIT/Apache-2.0"
+license = "MIT OR Apache-2.0"
 categories = ["rust-patterns", "development-tools::debugging"]
 keywords = ["error", "error-handling", "tracing", "spans", "observability"]
 description = "Tracing span support for the rootcause error reporting library"
