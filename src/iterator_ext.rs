@@ -155,45 +155,36 @@ pub trait IteratorExt<A, E>: Sized + Iterator<Item = Result<A, E>> {
         E: IntoReport<ThreadSafety>;
 }
 
-struct IteratorWrapper<'a, Iter, Error, ThreadSafety: 'static>
-where
-    Error: IntoReport<ThreadSafety>,
-{
-    iter: Iter,
-    error_collection: &'a mut Option<ReportCollection<Error::Context, ThreadSafety>>,
+/// Yields the successful values, and stops at the first error.
+struct UntilError<'a, Iter, Error> {
+    iter: &'a mut Iter,
+    first_error: &'a mut Option<Error>,
 }
 
-impl<'a, Iter, ThreadSafety, Object, Error> Iterator
-    for IteratorWrapper<'a, Iter, Error, ThreadSafety>
+impl<'a, Iter, Object, Error> Iterator for UntilError<'a, Iter, Error>
 where
     Iter: Iterator<Item = Result<Object, Error>>,
-    Error: IntoReport<ThreadSafety>,
 {
     type Item = Object;
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        if self.error_collection.is_some() {
+        if self.first_error.is_some() {
             return None;
         }
 
-        match self.iter.next() {
-            Some(Ok(object)) => Some(object),
-            Some(Err(err)) => {
-                *self.error_collection = Some(ReportCollection::from_iter(
-                    core::iter::once(err)
-                        .chain((&mut self.iter).filter_map(|v| v.err()))
-                        .map(|err| err.into_report().into_cloneable()),
-                ));
+        match self.iter.next()? {
+            Ok(object) => Some(object),
+            Err(err) => {
+                *self.first_error = Some(err);
                 None
             }
-            None => None,
         }
     }
 
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        if self.error_collection.is_some() {
+        if self.first_error.is_some() {
             (0, Some(0))
         } else {
             let (_, upper) = self.iter.size_hint();
@@ -202,12 +193,30 @@ where
     }
 }
 
-impl<'a, Iter, ThreadSafety, Object, Error> FusedIterator
-    for IteratorWrapper<'a, Iter, Error, ThreadSafety>
-where
-    Iter: FusedIterator<Item = Result<Object, Error>>,
-    Error: IntoReport<ThreadSafety>,
+impl<'a, Iter, Object, Error> FusedIterator for UntilError<'a, Iter, Error> where
+    Iter: FusedIterator<Item = Result<Object, Error>>
 {
+}
+
+/// Converts the first error and all errors in the rest of the iterator.
+///
+/// This uses a loop, because `#[track_caller]` does not apply to closures.
+#[track_caller]
+fn collect_errors<A, E, ThreadSafety>(
+    first_error: E,
+    rest: impl Iterator<Item = Result<A, E>>,
+) -> ReportCollection<E::Context, ThreadSafety>
+where
+    E: IntoReport<ThreadSafety>,
+{
+    let mut collection = ReportCollection::new();
+    collection.push(first_error.into_report().into_cloneable());
+    for value in rest {
+        if let Err(err) = value {
+            collection.push(err.into_report().into_cloneable());
+        }
+    }
+    collection
 }
 
 impl<A, E, I> IteratorExt<A, E> for I
@@ -216,21 +225,23 @@ where
 {
     #[inline]
     fn collect_reports<Container, ThreadSafety>(
-        self,
+        mut self,
     ) -> Result<Container, ReportCollection<E::Context, ThreadSafety>>
     where
         Container: FromIterator<A>,
         E: IntoReport<ThreadSafety>,
     {
-        let mut error_collection = None;
-        let result = Container::from_iter(IteratorWrapper {
-            iter: self,
-            error_collection: &mut error_collection,
+        let mut first_error = None;
+        let result = Container::from_iter(UntilError {
+            iter: &mut self,
+            first_error: &mut first_error,
         });
-        if let Some(error_collection) = error_collection {
-            Err(error_collection)
-        } else {
-            Ok(result)
+        match first_error {
+            None => Ok(result),
+            Some(err) => {
+                mem::drop(result);
+                Err(collect_errors(err, self))
+            }
         }
     }
 
@@ -247,13 +258,7 @@ where
                 Ok(v) => out.push(v),
                 Err(err) => {
                     mem::drop(out);
-                    let mut collection = ReportCollection::new();
-                    collection.push(err.into_report().into_cloneable());
-                    collection.extend(
-                        self.filter_map(|v| v.err())
-                            .map(|e| e.into_report().into_cloneable()),
-                    );
-                    return Err(collection);
+                    return Err(collect_errors(err, self));
                 }
             }
         }

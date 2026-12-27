@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reports created by `into_rootcause`, `collect_reports`, `collect_reports_vec`, `context_to` and `MainReport` now record the location of the caller. Previously they recorded a location inside rootcause or inside the `ReportConversion` impl. The same applies to the locations recorded by `eyre` and `error-stack` when converting a report to one of those [#200](https://github.com/rootcause-rs/rootcause/pull/200), [#210](https://github.com/rootcause-rs/rootcause/issues/210).
 - Fixed several issues in the default report formatter [#212](https://github.com/rootcause-rs/rootcause/issues/212):
   - Contexts and attachments that format to an empty string now get their own line. Previously the attachments of an empty context looked like they belonged to its parent.
   - Width and precision, as in `{report:.3}`, are no longer applied to each line.
