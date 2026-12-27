@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `as_dyn_error()` on `Report`, `ReportRef`, and `ReportMut` for an explicit `&dyn Error` view; the `SendSync` variants return `dyn Error + Send + Sync` [#189](https://github.com/rootcause-rs/rootcause/pull/189).
 - Added a compatibility module for error-stack v0.8 (behind the `compat-error-stack08` feature flag) [#191](https://github.com/rootcause-rs/rootcause/pull/191).
+- `MainReport` now implements `From` for all errors, so `?` can be used on any error in a `main` function that returns `Result<(), MainReport>` [#198](https://github.com/rootcause-rs/rootcause/pull/198).
 - `ReportAttachmentRef::format_inner_with_parent` for formatting an attachment with parent-report context. [#163](https://github.com/rootcause-rs/rootcause/pull/163).
 - Constructors and `with_*` methods for `ContextFormattingStyle` and `AttachmentFormattingStyle`, and `AttachmentParent::new` [#146](https://github.com/rootcause-rs/rootcause/issues/146).
 
@@ -22,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rootcause-backtrace`, `rootcause-tracing` and `rootcause-preformat` no longer require the exact same version of `rootcause`, but accept any semver-compatible version [#209](https://github.com/rootcause-rs/rootcause/issues/209).
 - Most public structs with public fields are now `#[non_exhaustive]`, so that fields can be added without a breaking change. The fields are still public. Use the new constructors for the formatting styles, and for `DefaultReportFormatter`, `BacktraceFilter`, `BacktraceCollector` and `SpanCollector` start from a preset or constructor and assign the fields you want to change [#146](https://github.com/rootcause-rs/rootcause/issues/146).
 - `AttachmentFormattingPlacement` and `BacktraceEntry` are now `#[non_exhaustive]` [#146](https://github.com/rootcause-rs/rootcause/issues/146).
+- `ReportMut::attach` and `ReportMut::attach_custom` are no longer `#[must_use]`, since they modify the report in place.
 
 ### Fixed
 

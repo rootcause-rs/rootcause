@@ -344,11 +344,17 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
 
     /// Adds an attachment to the report, and returns the reference.
     ///
-    /// The attachment is formatted with [`handlers::Display`]. Use
-    /// [`ReportMut::attachments_mut`] if you do not need the returned
-    /// reference.
-    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
-    #[must_use]
+    /// The attachment is formatted with [`handlers::Display`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rootcause::prelude::*;
+    ///
+    /// let mut report: Report = report!("Connection refused");
+    /// report.as_mut().attach("host: db.example.com");
+    /// assert!(report.to_string().contains("host: db.example.com"));
+    /// ```
     pub fn attach<A>(mut self, attachment: A) -> Self
     where
         A: markers::ObjectMarkerFor<T> + core::fmt::Display + core::fmt::Debug,
@@ -365,7 +371,6 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
     /// [`ResultExt::attach_custom`](crate::prelude::ResultExt::attach_custom)
     /// for an example.
     #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
-    #[must_use]
     pub fn attach_custom<H, A>(mut self, attachment: A) -> Self
     where
         A: markers::ObjectMarkerFor<T>,
