@@ -1052,7 +1052,7 @@ impl<C: ?Sized, O, T> Report<C, O, T> {
     /// }
     /// ```
     pub fn try_into_mutable(self) -> Result<Report<C, Mutable, T>, Report<C, O, T>> {
-        if self.strong_count() == 1 {
+        if self.as_raw_ref().is_unique() {
             let raw = self.into_raw();
 
             // SAFETY:
@@ -1060,8 +1060,10 @@ impl<C: ?Sized, O, T> Report<C, O, T> {
             // 2. `O=Mutable`, so this is trivially true.
             // 3. This is guaranteed by the invariants of this type.
             // 4. This is guaranteed by the invariants of this type.
-            // 5. We just checked that the strong count is `1`, and we are taking ownership
-            //    of `self`, so we are the unique owner.
+            // 5. We just checked that this is the only reference, and we are taking ownership
+            //    of `self`, so we are the unique owner. Since `is_unique` synchronizes with
+            //    the dropping of other references, all earlier accesses through them
+            //    happen-before any access through the returned report.
             // 6. `O=Mutable`, so this is trivially upheld.
             // 7. This is guaranteed by the invariants of this type.
             // 8. This is guaranteed by the invariants of this type.
