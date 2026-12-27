@@ -106,7 +106,7 @@ mod limit_field_access {
         /// [`RawReport`]: rootcause_internals::RawReport
         /// [`Mutable`]: crate::markers::Mutable
         raw: RawReportRef<'a>,
-        _context: PhantomData<Context>,
+        _context: PhantomData<fn(Context) -> Context>,
         _ownership: PhantomData<Ownership>,
         _thread_safety: PhantomData<ThreadSafety>,
     }

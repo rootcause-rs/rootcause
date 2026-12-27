@@ -1,3 +1,10 @@
+[advisories]
+ignore = [
+    # Affects the compat-error-stack05/06 features. Removing them is a breaking
+    # change, so that has to wait for the next breaking release.
+    "RUSTSEC-2026-0198",
+]
+
 [graph]
 all-features = true
 

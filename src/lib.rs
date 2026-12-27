@@ -366,6 +366,8 @@ mod iterator_ext;
 mod report_conversion;
 mod result_ext;
 mod util;
+#[cfg(doctest)]
+mod variance_tests;
 
 pub use self::{
     into_report::{IntoReport, IntoReportCollection},
