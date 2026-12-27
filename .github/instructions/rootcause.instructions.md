@@ -121,6 +121,8 @@ If an item has nothing of its own to show, skip the example with an explicit per
 
 The `cfg_attr` gate is required: the lint is unstable, so a bare `#[allow(...)]` triggers an `unknown_lints` warning on stable rustdoc. The opt-out is visible in diffs and greppable, so skipping stays a deliberate, reviewed decision.
 
+CI runs the doctests under Miri. Before you remove an example, make sure that a test still calls the item. `tests/report_api.rs` covers the methods of the report types.
+
 ### Example Mechanics
 
 - **Only the point is visible**: use `# ` hidden lines for setup, and for assertions that would distract from the point. Aim for 2-5 visible lines in method examples, but use more if that is what it takes to show the purpose. Richer multi-step scenarios belong in type- or module-level docs.

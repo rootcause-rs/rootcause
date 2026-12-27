@@ -262,7 +262,19 @@ impl<C: Sized, T> Report<C, Mutable, T> {
     /// contexts that do not implement [`Error`](core::error::Error). If the
     /// compiler cannot infer the thread safety, use [`Report::new_sendsync`] or
     /// [`Report::new_local`].
-    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::string::FromUtf8Error;
+    ///
+    /// use rootcause::prelude::*;
+    ///
+    /// let error: FromUtf8Error = String::from_utf8(vec![0xff]).unwrap_err();
+    /// let report: Report<FromUtf8Error> = Report::new(error);
+    /// // The location of the caller
+    /// assert_eq!(report.attachments().len(), 1);
+    /// ```
     #[track_caller]
     #[must_use]
     pub fn new(context: C) -> Self
@@ -330,7 +342,22 @@ impl<C: Sized, T> Report<C, Mutable, T> {
     ///
     /// The report only has the attachments that you provide, so it does not
     /// contain the location of the caller.
-    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rootcause::{
+    ///     prelude::*, report_attachments::ReportAttachments, report_collection::ReportCollection,
+    /// };
+    ///
+    /// // For a test that compares the whole output
+    /// let report: Report<&str> = Report::from_parts_unhooked::<handlers::Display>(
+    ///     "Invalid checksum",
+    ///     ReportCollection::new(),
+    ///     ReportAttachments::new(),
+    /// );
+    /// assert_eq!(report.to_string(), "\n ● Invalid checksum\n");
+    /// ```
     #[track_caller]
     #[must_use]
     pub fn from_parts_unhooked<H>(

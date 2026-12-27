@@ -627,10 +627,22 @@ impl<'a, O, T> ReportRef<'a, Dynamic, O, T> {
 impl<'a, C: ?Sized, T> ReportRef<'a, C, Cloneable, T> {
     /// Returns a [`Report`] that shares its data with the original one.
     ///
-    /// This only increments a reference count. See
-    /// [`Report::iter_sub_reports`](crate::Report::iter_sub_reports) for an
-    /// example.
-    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
+    /// This only increments a reference count.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rootcause::{ReportRef, markers::{Cloneable, Dynamic}, prelude::*};
+    ///
+    /// fn record(failures: &mut Vec<Report<Dynamic, Cloneable>>, report: ReportRef<'_>) {
+    ///     failures.push(report.clone_arc());
+    /// }
+    ///
+    /// let mut failures: Vec<Report<Dynamic, Cloneable>> = Vec::new();
+    /// let report: Report<Dynamic, Cloneable> = report!("Backup failed").into_cloneable();
+    /// record(&mut failures, report.as_ref());
+    /// assert_eq!(report.strong_count(), 2);
+    /// ```
     #[must_use]
     pub fn clone_arc(self) -> Report<C, Cloneable, T> {
         let raw = self.as_raw_ref();

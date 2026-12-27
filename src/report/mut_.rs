@@ -223,7 +223,22 @@ impl<'a, C: Sized, T> ReportMut<'a, C, T> {
     }
 
     /// Returns a mutable reference to the context.
-    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rootcause::{ReportMut, prelude::*};
+    ///
+    /// fn redact(mut report: ReportMut<'_, String>, secret: &str) {
+    ///     let message: &mut String = report.current_context_mut();
+    ///     *message = message.replace(secret, "[redacted]");
+    ///     report.attachments_mut().push("The token was redacted".into());
+    /// }
+    ///
+    /// let mut report: Report<String> = report!(String::from("Invalid token: abc123"));
+    /// redact(report.as_mut(), "abc123");
+    /// assert_eq!(report.current_context(), "Invalid token: [redacted]");
+    /// ```
     #[must_use]
     pub fn current_context_mut(&mut self) -> &mut C {
         self.as_mut().into_current_context_mut()
@@ -231,7 +246,20 @@ impl<'a, C: Sized, T> ReportMut<'a, C, T> {
 
     /// Like [`ReportMut::current_context_mut`], but consumes the [`ReportMut`]
     /// and returns a reference with the lifetime `'a`.
-    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rootcause::{ReportMut, prelude::*};
+    ///
+    /// fn message<'a>(report: ReportMut<'a, String>) -> &'a mut String {
+    ///     report.into_current_context_mut()
+    /// }
+    ///
+    /// let mut report: Report<String> = report!(String::from("Connection closed"));
+    /// message(report.as_mut()).push_str(" by the server");
+    /// assert_eq!(report.current_context(), "Connection closed by the server");
+    /// ```
     #[must_use]
     pub fn into_current_context_mut(self) -> &'a mut C {
         // SAFETY:
