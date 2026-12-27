@@ -88,6 +88,8 @@ Every public item carries an example, enforced in CI by the `rustdoc::missing_do
 
 ### What an Example Must Show
 
+An example must **show what the item is for**: a small but realistic situation where a reader would reach for it, and preferably where its closest sibling would not do. For `context_with`, that is a loop where formatting the message for every item would be wasteful, not a call with a made-up `expensive_computation()`.
+
 An example must **assert concrete behavior**: an input→output assertion or rendered output, ideally the behavior that distinguishes this method from its siblings. A bare invocation proves nothing:
 
 ```rust
@@ -118,7 +120,7 @@ The `cfg_attr` gate is required: the lint is unstable, so a bare `#[allow(...)]`
 
 ### Example Mechanics
 
-- **Method examples are 2-5 visible lines**: use `# ` hidden lines for setup so the visible code is only the point being made. Richer multi-step scenarios belong in type- or module-level docs.
+- **Only the point is visible**: use `# ` hidden lines for setup, and for assertions that would distract from the point. Aim for 2-5 visible lines in method examples, but use more if that is what it takes to show the purpose. Richer multi-step scenarios belong in type- or module-level docs.
 - **Always compile**: examples run as doctests.
 - **Always include type annotations**: use explicit types on let bindings to help readers understand what they're working with. Only leave out the type annotations when they are truly obvious from context.
 - **Use imports**: prefer `use` statements over full type paths; `use rootcause::prelude::*;` for most examples.
