@@ -409,11 +409,7 @@ pub trait ContextFormatterHook<C>: 'static + Send + Sync {
     ///         _report: ReportRef<'_, String, Uncloneable, Local>,
     ///         _function: FormattingFunction,
     ///     ) -> ContextFormattingStyle {
-    ///         ContextFormattingStyle {
-    ///             function: FormattingFunction::Display,
-    ///             follow_source: false,
-    ///             follow_source_depth: None,
-    ///         }
+    ///         ContextFormattingStyle::new(FormattingFunction::Display)
     ///     }
     /// }
     /// ```

@@ -532,7 +532,7 @@ impl<'a, A: ?Sized> ReportAttachmentMut<'a, A> {
     /// # report_attachment::ReportAttachment,
     /// # handlers::*, hooks::builtin_hooks::location::*};
     ///
-    /// let location = Location { file: "the-answer.rs", line: 42 };
+    /// let location = Location::caller();
     /// let mut attachment = ReportAttachment::new_sendsync_custom::<LocationHandler>(location);
     /// let mutable = attachment.as_mut();
     /// let formatting = mutable.preferred_formatting_style(FormattingFunction::Display);
@@ -572,7 +572,7 @@ impl<'a, A: ?Sized> ReportAttachmentMut<'a, A> {
     /// # report_attachment::ReportAttachment,
     /// # handlers::*, hooks::builtin_hooks::location::*};
     ///
-    /// let location = Location { file: "the-answer.rs", line: 42 };
+    /// let location = Location::caller();
     /// let mut attachment = ReportAttachment::new_sendsync_custom::<LocationHandler>(location);
     /// let mutable = attachment.as_mut();
     /// let formatting = mutable.preferred_formatting_style_unhooked(FormattingFunction::Display);

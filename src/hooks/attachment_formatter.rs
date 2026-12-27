@@ -61,13 +61,11 @@
 //!         _attachment: ReportAttachmentRef<'_, ApiInformation>,
 //!         _report_formatting_function: FormattingFunction,
 //!     ) -> AttachmentFormattingStyle {
-//!         AttachmentFormattingStyle {
-//!             placement: AttachmentFormattingPlacement::InlineWithHeader {
+//!         AttachmentFormattingStyle::new(FormattingFunction::Display)
+//!             .with_placement(AttachmentFormattingPlacement::InlineWithHeader {
 //!                 header: "API Error Details",
-//!             },
-//!             function: FormattingFunction::Display,
-//!             priority: 100, // High priority for API errors
-//!         }
+//!             })
+//!             .with_priority(100) // High priority for API errors
 //!     }
 //! }
 //!
@@ -99,14 +97,12 @@
 //!         _attachment: ReportAttachmentRef<'_, LogEntry>,
 //!         _report_formatting_function: FormattingFunction,
 //!     ) -> AttachmentFormattingStyle {
-//!         AttachmentFormattingStyle {
+//!         AttachmentFormattingStyle::new(FormattingFunction::Display)
 //!             // Put logs in appendix to reduce noise in main error
-//!             placement: AttachmentFormattingPlacement::Appendix {
+//!             .with_placement(AttachmentFormattingPlacement::Appendix {
 //!                 appendix_name: "Log Entries",
-//!             },
-//!             function: FormattingFunction::Display,
-//!             priority: 10, // Lower priority than important data
-//!         }
+//!             })
+//!             .with_priority(10) // Lower priority than important data
 //!     }
 //! }
 //!
@@ -139,17 +135,14 @@
 //!         _attachment: ReportAttachmentRef<'_, DebugInfo>,
 //!         report_formatting_function: FormattingFunction,
 //!     ) -> AttachmentFormattingStyle {
-//!         AttachmentFormattingStyle {
-//!             placement: if report_formatting_function == FormattingFunction::Display {
+//!         AttachmentFormattingStyle::new(report_formatting_function)
+//!             .with_placement(if report_formatting_function == FormattingFunction::Display {
 //!                 // This will still show up as a count of omitted attachments,
 //!                 // can be set it as Hidden instead to make it completely invisible.
 //!                 AttachmentFormattingPlacement::Opaque
 //!             } else {
 //!                 AttachmentFormattingPlacement::Inline
-//!             },
-//!             function: report_formatting_function,
-//!             priority: 0,
-//!         }
+//!             })
 //!     }
 //! }
 //!
@@ -300,6 +293,7 @@ where
 /// }
 /// ```
 #[derive(Copy, Clone, Debug)]
+#[non_exhaustive]
 pub struct AttachmentParent<'a> {
     /// Reference to the report that contains this attachment
     pub report: ReportRef<'a, Dynamic, Uncloneable, Local>,
@@ -310,6 +304,40 @@ pub struct AttachmentParent<'a> {
     /// attachment currently being formatted, even when the formatter displays
     /// the attachments in a different order.
     pub attachment_index: usize,
+}
+
+impl<'a> AttachmentParent<'a> {
+    /// Creates a new [`AttachmentParent`].
+    ///
+    /// This is needed when implementing a
+    /// [`ReportFormatter`](crate::hooks::report_formatter::ReportFormatter) that
+    /// uses [`ReportAttachmentRef::format_inner_with_parent`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rootcause::{hooks::attachment_formatter::AttachmentParent, prelude::*};
+    ///
+    /// let report: Report = report!("outer").attach("first").attach("second");
+    /// let report = report.as_ref().into_uncloneable().into_local();
+    ///
+    /// let index = report.attachments().len() - 1;
+    /// let attachment = report.attachments().get(index).unwrap();
+    /// let parent = AttachmentParent::new(report, index);
+    /// assert_eq!(
+    ///     attachment.format_inner_with_parent(parent).to_string(),
+    ///     "second"
+    /// );
+    /// ```
+    pub const fn new(
+        report: ReportRef<'a, Dynamic, Uncloneable, Local>,
+        attachment_index: usize,
+    ) -> Self {
+        Self {
+            report,
+            attachment_index,
+        }
+    }
 }
 
 /// Trait for untyped attachment formatter hooks.
@@ -528,11 +556,9 @@ pub trait AttachmentFormatterHook<A>: 'static + Send + Sync {
     ///         _attachment: ReportAttachmentRef<'_, String>,
     ///         formatting_function: FormattingFunction,
     ///     ) -> AttachmentFormattingStyle {
-    ///         AttachmentFormattingStyle {
-    ///             placement: AttachmentFormattingPlacement::InlineWithHeader { header: "Info" },
-    ///             function: formatting_function,
-    ///             priority: 100,
-    ///         }
+    ///         AttachmentFormattingStyle::new(formatting_function)
+    ///             .with_placement(AttachmentFormattingPlacement::InlineWithHeader { header: "Info" })
+    ///             .with_priority(100)
     ///     }
     /// }
     /// ```

@@ -122,16 +122,14 @@
 //! ```
 //! use rootcause_backtrace::{BacktraceCollector, BacktraceFilter};
 //!
-//! let collector = BacktraceCollector {
-//!     filter: BacktraceFilter {
-//!         skipped_initial_crates: &["rootcause", "rootcause-backtrace"],  // Skip frames from rootcause at start
-//!         skipped_middle_crates: &["tokio"],     // Skip tokio frames in middle
-//!         skipped_final_crates: &["std"],        // Skip std frames at end
-//!         max_entry_count: 15,                   // Limit to 15 frames
-//!         show_full_path: false,                 // Show shortened paths
-//!     },
-//!     capture_backtrace_for_reports_with_children: false,  // Only leaf errors
-//! };
+//! let mut filter = BacktraceFilter::DEFAULT;
+//! filter.skipped_middle_crates = &["tokio"]; // Skip tokio frames in middle
+//! filter.skipped_final_crates = &["std"]; // Skip std frames at end
+//! filter.max_entry_count = 15; // Limit to 15 frames
+//!
+//! let mut collector = BacktraceCollector::new_from_env();
+//! collector.filter = filter;
+//! collector.capture_backtrace_for_reports_with_children = false; // Only leaf errors
 //! ```
 
 use std::{borrow::Cow, fmt, panic::Location, sync::OnceLock};
@@ -166,6 +164,7 @@ use rootcause::{
 /// }
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Backtrace {
     /// The entries in the backtrace, ordered from most recent to oldest.
     pub entries: Vec<BacktraceEntry>,
@@ -187,11 +186,13 @@ pub struct Backtrace {
 ///             BacktraceEntry::OmittedFrames { count, skipped_crate } => {
 ///                 println!("Omitted {count} frames from {skipped_crate}");
 ///             }
+///             _ => {}
 ///         }
 ///     }
 /// }
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum BacktraceEntry {
     /// A normal stack frame.
     Frame(Frame),
@@ -223,6 +224,7 @@ pub enum BacktraceEntry {
 /// }
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Frame {
     /// The demangled symbol name for this frame.
     pub sym_demangled: String,
@@ -253,6 +255,7 @@ pub struct Frame {
 /// }
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct FramePath {
     /// The raw file path from the debug information.
     pub raw_path: String,
@@ -287,6 +290,7 @@ pub struct FramePath {
 /// }
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct FramePrefix {
     /// The kind of prefix used to identify this prefix.
     ///
@@ -316,11 +320,10 @@ pub struct FramePrefix {
 /// use rootcause::report_attachment::ReportAttachment;
 /// use rootcause_backtrace::{Backtrace, BacktraceFilter, BacktraceHandler};
 ///
-/// let backtrace = Backtrace::capture(&BacktraceFilter::DEFAULT)
-///     .unwrap_or(Backtrace { entries: Vec::new(), total_omitted_frames: 0 });
-///
-/// // SHOW_FULL_PATH = false: shortened paths
-/// let _ = ReportAttachment::new_sendsync_custom::<BacktraceHandler<false>>(backtrace);
+/// if let Some(backtrace) = Backtrace::capture(&BacktraceFilter::DEFAULT) {
+///     // SHOW_FULL_PATH = false: shortened paths
+///     let _ = ReportAttachment::new_sendsync_custom::<BacktraceHandler<false>>(backtrace);
+/// }
 /// ```
 #[derive(Copy, Clone)]
 pub struct BacktraceHandler<const SHOW_FULL_PATH: bool>;
@@ -445,19 +448,17 @@ impl<const SHOW_FULL_PATH: bool> AttachmentHandler<Backtrace> for BacktraceHandl
         backtrace: &Backtrace,
         _report_formatting_function: FormattingFunction,
     ) -> AttachmentFormattingStyle {
-        AttachmentFormattingStyle {
-            placement: if backtrace.entries.is_empty() {
+        // as anything other than display.
+        // No reason to every print the Backtrace in the report
+        AttachmentFormattingStyle::new(FormattingFunction::Display)
+            .with_placement(if backtrace.entries.is_empty() {
                 AttachmentFormattingPlacement::Hidden
             } else {
                 AttachmentFormattingPlacement::InlineWithHeader {
                     header: "Backtrace",
                 }
-            },
-            // No reason to every print the Backtrace in the report
-            // as anything other than display.
-            function: FormattingFunction::Display,
-            priority: 10,
-        }
+            })
+            .with_priority(10)
     }
 }
 
@@ -487,16 +488,13 @@ impl<const SHOW_FULL_PATH: bool> AttachmentHandler<Backtrace> for BacktraceHandl
 /// use rootcause::hooks::Hooks;
 /// use rootcause_backtrace::{BacktraceCollector, BacktraceFilter};
 ///
-/// let collector = BacktraceCollector {
-///     filter: BacktraceFilter {
-///         skipped_initial_crates: &[],
-///         skipped_middle_crates: &[],
-///         skipped_final_crates: &[],
-///         max_entry_count: 30,
-///         show_full_path: true,
-///     },
-///     capture_backtrace_for_reports_with_children: true,
-/// };
+/// let mut filter = BacktraceFilter::DEFAULT;
+/// filter.max_entry_count = 30;
+/// filter.show_full_path = true;
+///
+/// let mut collector = BacktraceCollector::new_from_env();
+/// collector.filter = filter;
+/// collector.capture_backtrace_for_reports_with_children = true;
 ///
 /// Hooks::new()
 ///     .report_creation_hook(collector)
@@ -504,6 +502,7 @@ impl<const SHOW_FULL_PATH: bool> AttachmentHandler<Backtrace> for BacktraceHandl
 ///     .expect("failed to install hooks");
 /// ```
 #[derive(Copy, Clone)]
+#[non_exhaustive]
 pub struct BacktraceCollector {
     /// Configuration for filtering and formatting backtrace frames.
     pub filter: BacktraceFilter,
@@ -533,20 +532,16 @@ pub struct BacktraceCollector {
 /// ```
 /// use rootcause_backtrace::BacktraceFilter;
 ///
-/// let filter = BacktraceFilter {
-///     // Hide rootcause crate frames at the start
-///     skipped_initial_crates: &["rootcause", "rootcause-backtrace"],
-///     // Hide framework frames in the middle
-///     skipped_middle_crates: &["tokio", "hyper", "tower"],
-///     // Hide runtime frames at the end
-///     skipped_final_crates: &["std", "tokio"],
-///     // Show only the most relevant 10 frames
-///     max_entry_count: 10,
-///     // Show shortened paths
-///     show_full_path: false,
-/// };
+/// let mut filter = BacktraceFilter::DEFAULT;
+/// // Hide framework frames in the middle
+/// filter.skipped_middle_crates = &["tokio", "hyper", "tower"];
+/// // Hide runtime frames at the end
+/// filter.skipped_final_crates = &["std", "tokio"];
+/// // Show only the most relevant 10 frames
+/// filter.max_entry_count = 10;
 /// ```
 #[derive(Copy, Clone, Debug)]
+#[non_exhaustive]
 pub struct BacktraceFilter {
     /// Set of crate names whose frames should be hidden when they appear
     /// at the beginning of a backtrace.
@@ -1080,13 +1075,9 @@ impl FramePath {
 /// use rootcause::report;
 /// use rootcause_backtrace::{BacktraceExt, BacktraceFilter};
 ///
-/// let filter = BacktraceFilter {
-///     skipped_initial_crates: &[],
-///     skipped_middle_crates: &[],
-///     skipped_final_crates: &[],
-///     max_entry_count: 50,
-///     show_full_path: true,
-/// };
+/// let mut filter = BacktraceFilter::DEFAULT;
+/// filter.max_entry_count = 50;
+/// filter.show_full_path = true;
 ///
 /// let report = report!(io::Error::other("detailed error")).attach_backtrace_with_filter(&filter);
 /// ```
@@ -1117,10 +1108,8 @@ pub trait BacktraceExt: Sized {
     /// use rootcause::report;
     /// use rootcause_backtrace::{BacktraceExt, BacktraceFilter};
     ///
-    /// let filter = BacktraceFilter {
-    ///     max_entry_count: 10,
-    ///     ..BacktraceFilter::DEFAULT
-    /// };
+    /// let mut filter = BacktraceFilter::DEFAULT;
+    /// filter.max_entry_count = 10;
     ///
     /// let report = report!(io::Error::other("error")).attach_backtrace_with_filter(&filter);
     /// ```

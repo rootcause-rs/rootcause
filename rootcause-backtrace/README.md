@@ -110,22 +110,18 @@ Customize which frames appear in backtraces:
 ```rust
 use rootcause_backtrace::{BacktraceCollector, BacktraceFilter};
 
-let collector = BacktraceCollector {
-    filter: BacktraceFilter {
-        // Skip these crates at the start of the backtrace
-        skipped_initial_crates: &["rootcause", "rootcause-backtrace"],
-        // Skip these crates in the middle
-        skipped_middle_crates: &["tokio", "hyper"],
-        // Skip these crates at the end
-        skipped_final_crates: &["std"],
-        // Limit to 15 frames
-        max_entry_count: 15,
-        // Show shortened paths (e.g., "src/main.rs" instead of "/home/user/project/src/main.rs")
-        show_full_path: false,
-    },
-    // Only capture backtraces for leaf errors (errors without children)
-    capture_backtrace_for_reports_with_children: false,
-};
+let mut filter = BacktraceFilter::DEFAULT;
+// Skip these crates in the middle
+filter.skipped_middle_crates = &["tokio", "hyper"];
+// Skip these crates at the end
+filter.skipped_final_crates = &["std"];
+// Limit to 15 frames
+filter.max_entry_count = 15;
+
+let mut collector = BacktraceCollector::new_from_env();
+collector.filter = filter;
+// Only capture backtraces for leaf errors (errors without children)
+collector.capture_backtrace_for_reports_with_children = false;
 ```
 
 ## Release Builds

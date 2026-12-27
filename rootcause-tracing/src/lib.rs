@@ -141,17 +141,15 @@ impl AttachmentHandler<Span> for SpanHandler {
         span: &Span,
         _report_formatting_function: FormattingFunction,
     ) -> AttachmentFormattingStyle {
-        AttachmentFormattingStyle {
-            placement: if span.is_none() {
+        AttachmentFormattingStyle::new(FormattingFunction::Display)
+            .with_placement(if span.is_none() {
                 AttachmentFormattingPlacement::Hidden
             } else {
                 AttachmentFormattingPlacement::InlineWithHeader {
                     header: "Tracing spans:",
                 }
-            },
-            function: FormattingFunction::Display,
-            priority: 9, // Slightly lower priority than backtraces (10)
-        }
+            })
+            .with_priority(9) // Slightly lower priority than backtraces (10)
     }
 }
 
@@ -285,9 +283,8 @@ where
 /// use rootcause::hooks::Hooks;
 /// use rootcause_tracing::SpanCollector;
 ///
-/// let collector = SpanCollector {
-///     capture_span_for_reports_with_children: true,
-/// };
+/// let mut collector = SpanCollector::new();
+/// collector.capture_span_for_reports_with_children = true;
 ///
 /// Hooks::new()
 ///     .report_creation_hook(collector)
@@ -295,6 +292,7 @@ where
 ///     .expect("failed to install hooks");
 /// ```
 #[derive(Copy, Clone)]
+#[non_exhaustive]
 pub struct SpanCollector {
     /// Whether to capture spans for all reports or only leaf reports (those
     /// without children).

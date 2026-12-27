@@ -154,11 +154,7 @@ where
         _value: &C,
         report_formatting_function: FormattingFunction,
     ) -> ContextFormattingStyle {
-        ContextFormattingStyle {
-            function: report_formatting_function,
-            follow_source: true,
-            follow_source_depth: None,
-        }
+        ContextFormattingStyle::new(report_formatting_function).with_follow_source(true)
     }
 }
 
