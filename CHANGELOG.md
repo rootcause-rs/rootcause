@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-27
+
+### Fixed
+
+- Fixed a soundness issue where the report, attachment and collection types were covariant in their context or attachment type. This made it possible for safe code to access a value as a different type if the types only differed in higher-ranked lifetimes. The types are now invariant [#206](https://github.com/rootcause-rs/rootcause/issues/206).
+- Fixed a data race in `Report::try_into_mutable` when another thread had just dropped its clone of the report [#207](https://github.com/rootcause-rs/rootcause/issues/207).
+
 ## [0.12.1] - 2026-02-19
 
 ### Added
@@ -189,7 +196,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release
 
-[Unreleased]: https://github.com/rootcause-rs/rootcause/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/rootcause-rs/rootcause/compare/v0.12.2...HEAD
+[0.12.2]: https://github.com/rootcause-rs/rootcause/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/rootcause-rs/rootcause/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/rootcause-rs/rootcause/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/rootcause-rs/rootcause/compare/v0.11.0...v0.11.1
