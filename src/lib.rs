@@ -424,7 +424,10 @@ pub type Result<T, C = markers::Dynamic> = core::result::Result<T, Report<C>>;
 // Not public API. Referenced by macro-generated code and rootcause-backtrace.
 #[doc(hidden)]
 pub mod __private {
-    // Used by the rootcause-backtrace
+    // Used by rootcause-backtrace to find the directory containing rootcause. A
+    // given version of rootcause-backtrace has to work with later semver-compatible
+    // versions of rootcause, so this constant must keep its name, and it must stay
+    // in `src/lib.rs`.
     pub const ROOTCAUSE_LOCATION: &core::panic::Location<'_> = core::panic::Location::caller();
 
     use alloc::fmt;
