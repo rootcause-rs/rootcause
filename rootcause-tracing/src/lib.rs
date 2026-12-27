@@ -119,8 +119,24 @@ use tracing_subscriber::{
 #[derive(Copy, Clone)]
 pub struct SpanHandler;
 
-/// Captured field values for a span.
-struct CapturedFields(String);
+/// Captured field names and formatted values for a span.
+#[derive(Default)]
+struct CapturedFields(Vec<(&'static str, String)>);
+
+impl CapturedFields {
+    fn set(&mut self, name: &'static str, value: String) {
+        match self.0.iter_mut().find(|(other, _)| *other == name) {
+            Some((_, old_value)) => *old_value = value,
+            None => self.0.push((name, value)),
+        }
+    }
+}
+
+impl Visit for CapturedFields {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        self.set(field.name(), format!("{value:?}"));
+    }
+}
 
 impl AttachmentHandler<Span> for SpanHandler {
     fn display(value: &Span, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -198,10 +214,17 @@ fn display_span(
     };
 
     if captured_fields.0.is_empty() {
-        Ok(())
-    } else {
-        write!(formatter, "{{{}}}", captured_fields.0)
+        return Ok(());
     }
+
+    write!(formatter, "{{")?;
+    for (index, (name, value)) in captured_fields.0.iter().enumerate() {
+        if index != 0 {
+            write!(formatter, " ")?;
+        }
+        write!(formatter, "{name}={value}")?;
+    }
+    write!(formatter, "}}")
 }
 
 /// A tracing layer that captures span field values for error reports.
@@ -236,25 +259,31 @@ where
         id: &tracing::span::Id,
         ctx: tracing_subscriber::layer::Context<'_, S>,
     ) {
+        let mut fields = CapturedFields::default();
+        attrs.record(&mut fields);
+
+        let span = ctx.span(id).expect("span not found");
+        // This is not `insert`, because that panics if the subscriber has more
+        // than one `RootcauseLayer`
+        span.extensions_mut().replace(fields);
+    }
+
+    fn on_record(
+        &self,
+        id: &tracing::span::Id,
+        values: &tracing::span::Record<'_>,
+        ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        let mut new_fields = CapturedFields::default();
+        values.record(&mut new_fields);
+
         let span = ctx.span(id).expect("span not found");
         let mut extensions = span.extensions_mut();
-
-        struct Visitor(String);
-
-        impl Visit for Visitor {
-            fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-                use std::fmt::Write;
-                if self.0.is_empty() {
-                    let _ = write!(self.0, "{}={value:?}", field.name());
-                } else {
-                    let _ = write!(self.0, " {}={value:?}", field.name());
-                }
+        if let Some(fields) = extensions.get_mut::<CapturedFields>() {
+            for (name, value) in new_fields.0 {
+                fields.set(name, value);
             }
         }
-
-        let mut visitor = Visitor(String::new());
-        attrs.record(&mut visitor);
-        extensions.insert(CapturedFields(visitor.0));
     }
 }
 
