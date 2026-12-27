@@ -17,9 +17,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # The macOS runners are slow to start, so pull requests skip them. They
+        # run in the merge queue instead.
+        #
         # The arm64 macOS runners often have no capacity, so we use Intel:
         # https://github.com/actions/runner-images/issues/15291
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-15-intel"]') }}
         rust: ["1.89", stable, beta]
 
     runs-on: ${{ matrix.os }}
@@ -52,6 +55,17 @@ jobs:
 
       - name: Run docs
         run: cargo doc --no-deps -p rootcause -p rootcause-internals -p rootcause-backtrace -p rootcause-tracing -p rootcause-preformat --all-features
+
+  # A required check has to be reported on pull requests too, so the macOS jobs
+  # cannot be required directly. This job is required instead.
+  all-tests:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check that all test jobs succeeded
+        run: test "${{ needs.test.result }}" = success
 
   cargo-deny:
     runs-on: ubuntu-latest
