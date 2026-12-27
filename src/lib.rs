@@ -151,7 +151,8 @@
 //! # assert!(matches!(report.current_context(), LoginError::WrongPassword));
 //! ```
 //!
-//! Here, `?` only accepts a `LoginError`. Use [`context`] to add one on top of another
+//! In a function that returns `Report<LoginError>`, `?` only accepts a `LoginError`
+//! or a `Report<LoginError>`. Use [`context`] to add a `LoginError` on top of another
 //! error, such as `.context(LoginError::DatabaseUnavailable)?` after a failed query.
 //!
 //! See [`inspecting_errors.rs`] and [`typed_reports.rs`] for longer examples.
@@ -187,13 +188,15 @@
 //! - Converting between types of reports, for example to clone one: [conversions of
 //!   `Report`](Report#conversions).
 //! - Returning a report from `main`: [`MainReport`], which prints it as in the
-//!   first example.
+//!   first example. A plain [`Report`] is printed with `{:?}`, which for example
+//!   adds quotes around strings.
 //! - Changing how one value is formatted: [`handlers`].
 //! - Changing how all reports are formatted, or adding an attachment to all of
 //!   them: [`hooks`].
 //! - Adding backtraces or [`tracing`] spans: the [companion
 //!   crates](#companion-crates).
-//! - Converting to and from the errors of other libraries: [`compat`].
+//! - Converting to and from `Box<dyn Error>` and the errors of other libraries:
+//!   [`compat`].
 //!
 //! The [examples directory] has complete programs for many of these.
 //!

@@ -12,9 +12,13 @@
 //! | [`struct@Debug`] | The name of the type      | `Debug` of the value      | ❌            |
 //! | [`Any`]          | The name of the type      | The name of the type      | ❌            |
 //!
-//! The [`report!`](crate::report!) macro uses the first of these that supports the
-//! type of the context. In a generic function, this depends on the trait bounds.
-//! Methods such as [`context`] and [`attach`] always use [`Display`]. They have a
+//! The `?` operator and [`Report::new`](crate::Report::new) use [`Error`]. The
+//! [`report!`](crate::report!) macro uses the first handler in the table that
+//! supports the type of the context. In a generic function, this depends on the
+//! trait bounds.
+//!
+//! Methods such as [`context`] and [`attach`] always use [`Display`], so
+//! `.context(error)` does not show the sources of `error`. These methods have a
 //! variant that ends in `_custom`, where you can choose the handler.
 //!
 //! # Custom handlers
