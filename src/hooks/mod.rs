@@ -391,11 +391,8 @@ impl Hooks {
     ///         _: ReportAttachmentRef<'_, MyData>,
     ///         _: FormattingFunction,
     ///     ) -> AttachmentFormattingStyle {
-    ///         AttachmentFormattingStyle {
-    ///             placement: AttachmentFormattingPlacement::Inline,
-    ///             function: FormattingFunction::Display,
-    ///             priority: 100,
-    ///         }
+    ///         AttachmentFormattingStyle::new(FormattingFunction::Display)
+    ///             .with_priority(100)
     ///     }
     /// }
     ///

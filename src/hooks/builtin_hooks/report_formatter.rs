@@ -112,6 +112,7 @@ use crate::{
 /// // Use in environments without Unicode/ANSI support
 /// ```
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct DefaultReportFormatter {
     /// Header text displayed at the beginning of report output
     pub report_header: &'static str,
@@ -1117,19 +1118,6 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
         is_last: bool,
     ) -> fmt::Result {
         match attachment_formatting_style.placement {
-            AttachmentFormattingPlacement::Inline => {
-                let formatting = if is_last {
-                    &self.config.attachment_inline_formatting_last
-                } else {
-                    &self.config.attachment_inline_formatting_middle
-                };
-                self.format_item(
-                    tmp_value_buffer,
-                    formatting,
-                    attachment.format_inner_with_parent(attachment_parent),
-                    attachment_formatting_style.function,
-                )?;
-            }
             AttachmentFormattingPlacement::InlineWithHeader { header } => {
                 let formatting = if is_last {
                     &self.config.attachment_headered_formatting_last
@@ -1181,6 +1169,20 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
                 self.format_line(formatting, line)?;
             }
             AttachmentFormattingPlacement::Opaque | AttachmentFormattingPlacement::Hidden => {}
+            // `Inline`, and any placement this formatter does not know about
+            _ => {
+                let formatting = if is_last {
+                    &self.config.attachment_inline_formatting_last
+                } else {
+                    &self.config.attachment_inline_formatting_middle
+                };
+                self.format_item(
+                    tmp_value_buffer,
+                    formatting,
+                    attachment.format_inner_with_parent(attachment_parent),
+                    attachment_formatting_style.function,
+                )?;
+            }
         }
         Ok(())
     }

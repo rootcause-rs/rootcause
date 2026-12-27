@@ -49,11 +49,8 @@ impl AttachmentFormatterHook<Probe> for ProbeFormatter {
         attachment: ReportAttachmentRef<'_, Probe>,
         _report_formatting_function: FormattingFunction,
     ) -> AttachmentFormattingStyle {
-        AttachmentFormattingStyle {
-            placement: AttachmentFormattingPlacement::Inline,
-            function: FormattingFunction::Display,
-            priority: attachment.inner().priority,
-        }
+        AttachmentFormattingStyle::new(FormattingFunction::Display)
+            .with_priority(attachment.inner().priority)
     }
 }
 
@@ -90,13 +87,11 @@ impl AttachmentFormatterHook<AppendixProbe> for AppendixProbeFormatter {
         attachment: ReportAttachmentRef<'_, AppendixProbe>,
         _report_formatting_function: FormattingFunction,
     ) -> AttachmentFormattingStyle {
-        AttachmentFormattingStyle {
-            placement: AttachmentFormattingPlacement::Appendix {
+        AttachmentFormattingStyle::new(FormattingFunction::Display)
+            .with_placement(AttachmentFormattingPlacement::Appendix {
                 appendix_name: "Diagnostics",
-            },
-            function: FormattingFunction::Display,
-            priority: attachment.inner().priority,
-        }
+            })
+            .with_priority(attachment.inner().priority)
     }
 }
 

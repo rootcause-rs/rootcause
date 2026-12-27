@@ -24,6 +24,7 @@ use crate::hooks::report_creation::AttachmentCollector;
 /// println!("Error occurred at {}:{}", loc.file, loc.line);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Location {
     /// The source file path where the report was created.
     pub file: &'static str,
@@ -98,11 +99,8 @@ impl AttachmentHandler<Location> for LocationHandler {
         _value: &Location,
         _report_formatting_function: rootcause_internals::handlers::FormattingFunction,
     ) -> AttachmentFormattingStyle {
-        AttachmentFormattingStyle {
-            placement: rootcause_internals::handlers::AttachmentFormattingPlacement::Inline,
-            priority: 20,
-            function: rootcause_internals::handlers::FormattingFunction::Display,
-        }
+        AttachmentFormattingStyle::new(rootcause_internals::handlers::FormattingFunction::Display)
+            .with_priority(20)
     }
 }
 

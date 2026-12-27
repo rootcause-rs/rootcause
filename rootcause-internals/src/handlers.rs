@@ -224,10 +224,7 @@ pub trait ContextHandler<C>: 'static {
         report_formatting_function: FormattingFunction,
     ) -> ContextFormattingStyle {
         let _ = value;
-        ContextFormattingStyle {
-            function: report_formatting_function,
-            ..Default::default()
-        }
+        ContextFormattingStyle::new(report_formatting_function)
     }
 }
 
@@ -291,13 +288,10 @@ pub trait ContextHandler<C>: 'static {
 ///     ) -> AttachmentFormattingStyle {
 ///         if attachment.records.len() > 10 {
 ///             // Large data goes to appendix
-///             AttachmentFormattingStyle {
-///                 placement: AttachmentFormattingPlacement::Appendix {
+///             AttachmentFormattingStyle::new(FormattingFunction::Display)
+///                 .with_placement(AttachmentFormattingPlacement::Appendix {
 ///                     appendix_name: "Large Data Records",
-///                 },
-///                 function: FormattingFunction::Display,
-///                 priority: 0,
-///             }
+///                 })
 ///         } else {
 ///             // Small data shows inline
 ///             AttachmentFormattingStyle::default()
@@ -382,11 +376,8 @@ pub trait AttachmentHandler<A>: 'static {
     ///         _report_formatting: FormattingFunction,
     ///     ) -> AttachmentFormattingStyle {
     ///         // Hide this attachment completely in production
-    ///         AttachmentFormattingStyle {
-    ///             placement: AttachmentFormattingPlacement::Hidden,
-    ///             function: FormattingFunction::Display,
-    ///             priority: 0,
-    ///         }
+    ///         AttachmentFormattingStyle::new(FormattingFunction::Display)
+    ///             .with_placement(AttachmentFormattingPlacement::Hidden)
     ///     }
     /// }
     /// ```
@@ -395,10 +386,7 @@ pub trait AttachmentHandler<A>: 'static {
         report_formatting_function: FormattingFunction,
     ) -> AttachmentFormattingStyle {
         let _ = value;
-        AttachmentFormattingStyle {
-            function: report_formatting_function,
-            ..Default::default()
-        }
+        AttachmentFormattingStyle::new(report_formatting_function)
     }
 }
 
@@ -436,13 +424,10 @@ pub trait AttachmentHandler<A>: 'static {
 /// assert_eq!(style.function, FormattingFunction::Display);
 ///
 /// // Explicitly request debug formatting
-/// let debug_style = ContextFormattingStyle {
-///     function: FormattingFunction::Debug,
-///     follow_source: false,
-///     follow_source_depth: None,
-/// };
+/// let debug_style = ContextFormattingStyle::new(FormattingFunction::Debug);
 /// ```
 #[derive(Copy, Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct ContextFormattingStyle {
     /// The preferred formatting function to use
     pub function: FormattingFunction,
@@ -452,6 +437,34 @@ pub struct ContextFormattingStyle {
     /// The maximum depth to follow the [`core::error::Error`] source chain when
     /// formatting. Setting to `None` means unlimited depth.
     pub follow_source_depth: Option<usize>,
+}
+
+impl ContextFormattingStyle {
+    /// Creates a new formatting style that does not follow the source chain.
+    pub const fn new(function: FormattingFunction) -> Self {
+        Self {
+            function,
+            follow_source: false,
+            follow_source_depth: None,
+        }
+    }
+
+    /// Sets [`follow_source`](Self::follow_source).
+    #[must_use]
+    pub const fn with_follow_source(mut self, follow_source: bool) -> Self {
+        self.follow_source = follow_source;
+        self
+    }
+
+    /// Sets [`follow_source_depth`](Self::follow_source_depth).
+    ///
+    /// This has no effect unless [`follow_source`](Self::follow_source) is also
+    /// set.
+    #[must_use]
+    pub const fn with_follow_source_depth(mut self, follow_source_depth: Option<usize>) -> Self {
+        self.follow_source_depth = follow_source_depth;
+        self
+    }
 }
 
 /// Formatting preferences for an attachment when displayed in a report.
@@ -487,15 +500,14 @@ pub struct ContextFormattingStyle {
 /// assert_eq!(style.priority, 0);
 ///
 /// // High-priority attachment in appendix
-/// let appendix_style = AttachmentFormattingStyle {
-///     placement: AttachmentFormattingPlacement::Appendix {
+/// let appendix_style = AttachmentFormattingStyle::new(FormattingFunction::Debug)
+///     .with_placement(AttachmentFormattingPlacement::Appendix {
 ///         appendix_name: "Stack Trace",
-///     },
-///     function: FormattingFunction::Debug,
-///     priority: 10,
-/// };
+///     })
+///     .with_priority(10);
 /// ```
 #[derive(Copy, Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct AttachmentFormattingStyle {
     /// The preferred attachment placement
     pub placement: AttachmentFormattingPlacement,
@@ -504,6 +516,31 @@ pub struct AttachmentFormattingStyle {
     /// The preferred formatting priority. Higher priority means
     /// a preference for being printed earlier in the report
     pub priority: i32,
+}
+
+impl AttachmentFormattingStyle {
+    /// Creates a new formatting style with inline placement and priority 0.
+    pub const fn new(function: FormattingFunction) -> Self {
+        Self {
+            placement: AttachmentFormattingPlacement::Inline,
+            function,
+            priority: 0,
+        }
+    }
+
+    /// Sets [`placement`](Self::placement).
+    #[must_use]
+    pub const fn with_placement(mut self, placement: AttachmentFormattingPlacement) -> Self {
+        self.placement = placement;
+        self
+    }
+
+    /// Sets [`priority`](Self::priority).
+    #[must_use]
+    pub const fn with_priority(mut self, priority: i32) -> Self {
+        self.priority = priority;
+        self
+    }
 }
 
 /// Specifies whether to use display or debug formatting for a context or
@@ -553,7 +590,9 @@ pub enum FormattingFunction {
 /// - **Hidden**: Content that shouldn't appear at all
 ///
 /// The actual formatting system may or may not respect these preferences
-/// depending on the implementation.
+/// depending on the implementation. More placements may be added in the future.
+/// Formatters should treat any placement they do not know as
+/// [`Inline`](Self::Inline).
 ///
 /// # Examples
 ///
@@ -578,6 +617,7 @@ pub enum FormattingFunction {
 /// let hidden = AttachmentFormattingPlacement::Hidden;
 /// ```
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, Default)]
+#[non_exhaustive]
 pub enum AttachmentFormattingPlacement {
     /// Display the attachment inline with the error message.
     ///

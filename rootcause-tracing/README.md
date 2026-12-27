@@ -180,9 +180,8 @@ Customize when tracing spans are captured:
 use rootcause::hooks::Hooks;
 use rootcause_tracing::SpanCollector;
 
-let collector = SpanCollector {
-    capture_span_for_reports_with_children: false,  // Only leaf errors
-};
+let mut collector = SpanCollector::new();
+collector.capture_span_for_reports_with_children = false; // Only leaf errors
 
 Hooks::new()
     .report_creation_hook(collector)

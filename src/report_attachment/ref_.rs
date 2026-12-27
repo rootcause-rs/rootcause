@@ -288,10 +288,10 @@ impl<'a, A: ?Sized> ReportAttachmentRef<'a, A> {
     /// # };
     /// let report: Report = report!("outer");
     /// let attachment = ReportAttachment::new_sendsync(42i32);
-    /// let parent = AttachmentParent {
-    ///     report: report.as_ref().into_dynamic().into_uncloneable().into_local(),
-    ///     attachment_index: 0,
-    /// };
+    /// let parent = AttachmentParent::new(
+    ///     report.as_ref().into_dynamic().into_uncloneable().into_local(),
+    ///     0,
+    /// );
     /// assert_eq!(
     ///     attachment.as_ref().format_inner_with_parent(parent).to_string(),
     ///     "42",
@@ -418,7 +418,7 @@ impl<'a, A: ?Sized> ReportAttachmentRef<'a, A> {
     /// # report_attachment::ReportAttachment,
     /// # handlers::*, hooks::builtin_hooks::location::*};
     ///
-    /// let location = Location { file: "the-answer.rs", line: 42 };
+    /// let location = Location::caller();
     /// let attachment = ReportAttachment::new_sendsync_custom::<LocationHandler>(location);
     /// let reference = attachment.as_ref();
     /// let formatting = reference.preferred_formatting_style(FormattingFunction::Display);
@@ -460,7 +460,7 @@ impl<'a, A: ?Sized> ReportAttachmentRef<'a, A> {
     /// # report_attachment::ReportAttachment,
     /// # handlers::*, hooks::builtin_hooks::location::*};
     ///
-    /// let location = Location { file: "the-answer.rs", line: 42 };
+    /// let location = Location::caller();
     /// let attachment = ReportAttachment::new_sendsync_custom::<LocationHandler>(location);
     /// let reference = attachment.as_ref();
     /// let formatting = reference.preferred_formatting_style_unhooked(FormattingFunction::Display);

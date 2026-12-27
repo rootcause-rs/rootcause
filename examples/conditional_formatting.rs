@@ -54,20 +54,13 @@ impl AttachmentFormatterHook<ApiCredentials> for CredentialsFormatter {
 
         if is_production() {
             // Hide when condition is true (production, feature disabled, insufficient
-            // permissions, etc.)
-            AttachmentFormattingStyle {
-                placement: AttachmentFormattingPlacement::Hidden,
-                // force Display formatting, just in case something slips thorugh
-                function: FormattingFunction::Display,
-                priority: 0,
-            }
+            // permissions, etc.). Force Display formatting, just in case something
+            // slips through.
+            AttachmentFormattingStyle::new(FormattingFunction::Display)
+                .with_placement(AttachmentFormattingPlacement::Hidden)
         } else {
             // Show when condition is false
-            AttachmentFormattingStyle {
-                placement: AttachmentFormattingPlacement::Inline,
-                function: report_formatting_function,
-                priority: 0,
-            }
+            AttachmentFormattingStyle::new(report_formatting_function)
         }
     }
 }
@@ -109,20 +102,15 @@ impl AttachmentFormatterHook<DebugSnapshot> for DebugSnapshotFormatter {
 
         if is_production() {
             // Hide when runtime condition is true
-            AttachmentFormattingStyle {
-                placement: AttachmentFormattingPlacement::Hidden,
-                function: FormattingFunction::Display,
-                priority: 0,
-            }
+            AttachmentFormattingStyle::new(FormattingFunction::Display)
+                .with_placement(AttachmentFormattingPlacement::Hidden)
         } else {
             // Show in appendix when runtime condition is false
-            AttachmentFormattingStyle {
-                placement: AttachmentFormattingPlacement::Appendix {
+            AttachmentFormattingStyle::new(report_formatting_function).with_placement(
+                AttachmentFormattingPlacement::Appendix {
                     appendix_name: "Debug Info",
                 },
-                function: report_formatting_function,
-                priority: 0,
-            }
+            )
         }
     }
 }

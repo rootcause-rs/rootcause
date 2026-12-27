@@ -176,11 +176,7 @@ impl ContextHandler<Box<dyn Error + Send + Sync>> for BoxedErrorHandler {
         _value: &Box<dyn Error + Send + Sync>,
         formatting_function: FormattingFunction,
     ) -> ContextFormattingStyle {
-        ContextFormattingStyle {
-            function: formatting_function,
-            follow_source: true,
-            follow_source_depth: None,
-        }
+        ContextFormattingStyle::new(formatting_function).with_follow_source(true)
     }
 }
 
@@ -207,11 +203,7 @@ impl ContextHandler<Box<dyn Error>> for BoxedErrorHandler {
         _value: &Box<dyn Error>,
         formatting_function: FormattingFunction,
     ) -> ContextFormattingStyle {
-        ContextFormattingStyle {
-            function: formatting_function,
-            follow_source: true,
-            follow_source_depth: None,
-        }
+        ContextFormattingStyle::new(formatting_function).with_follow_source(true)
     }
 }
 

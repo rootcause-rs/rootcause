@@ -33,13 +33,9 @@ impl ContextFormatterHook<reqwest::Error> for HideReqwestSources {
         _report: ReportRef<'_, reqwest::Error, Uncloneable, Local>,
         report_formatting_function: FormattingFunction,
     ) -> ContextFormattingStyle {
-        ContextFormattingStyle {
-            function: report_formatting_function,
-            // Set this to `true` and use `follow_source_depth` to show only the
-            // first few sources
-            follow_source: false,
-            follow_source_depth: None,
-        }
+        // Sources are only shown if you ask for it. To show only the first few
+        // sources, use `with_follow_source` and `with_follow_source_depth`.
+        ContextFormattingStyle::new(report_formatting_function)
     }
 }
 

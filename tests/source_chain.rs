@@ -100,11 +100,9 @@ fn depth_limit_counts_omitted_sources() {
             _value: &Chain,
             function: FormattingFunction,
         ) -> ContextFormattingStyle {
-            ContextFormattingStyle {
-                function,
-                follow_source: true,
-                follow_source_depth: Some(1),
-            }
+            ContextFormattingStyle::new(function)
+                .with_follow_source(true)
+                .with_follow_source_depth(Some(1))
         }
     }
 

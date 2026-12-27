@@ -461,7 +461,7 @@ impl<A: ?Sized, T> ReportAttachment<A, T> {
     /// # report_attachment::ReportAttachment,
     /// # handlers::*, hooks::builtin_hooks::location::*};
     ///
-    /// let location = Location { file: "the-answer.rs", line: 42 };
+    /// let location = Location::caller();
     /// let attachment = ReportAttachment::new_sendsync_custom::<LocationHandler>(location);
     /// let formatting = attachment.preferred_formatting_style(FormattingFunction::Display);
     /// assert_eq!(formatting.priority, 20);
@@ -494,7 +494,7 @@ impl<A: ?Sized, T> ReportAttachment<A, T> {
     /// # report_attachment::ReportAttachment,
     /// # handlers::*, hooks::builtin_hooks::location::*};
     ///
-    /// let location = Location { file: "the-answer.rs", line: 42 };
+    /// let location = Location::caller();
     /// let attachment = ReportAttachment::new_sendsync_custom::<LocationHandler>(location);
     /// let formatting = attachment
     ///     .preferred_formatting_style_unhooked(FormattingFunction::Display);

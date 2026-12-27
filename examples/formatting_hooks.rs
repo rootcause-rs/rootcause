@@ -61,20 +61,17 @@ impl AttachmentFormatterHook<DatabaseQuery> for DatabaseQueryFormatter {
         match formatting_function {
             // for display printing we want the full verbosity level and
             // put it in an appendix
-            FormattingFunction::Display => AttachmentFormattingStyle {
-                placement: AttachmentFormattingPlacement::Appendix {
-                    appendix_name: "Database Query",
-                },
-                function: FormattingFunction::Display,
-                priority: 0,
-            },
+            FormattingFunction::Display => AttachmentFormattingStyle::new(
+                FormattingFunction::Display,
+            )
+            .with_placement(AttachmentFormattingPlacement::Appendix {
+                appendix_name: "Database Query",
+            }),
             // debug printing of the attachment is more compact so
             // we put it inline but at the end
-            FormattingFunction::Debug => AttachmentFormattingStyle {
-                placement: AttachmentFormattingPlacement::Inline,
-                function: FormattingFunction::Debug,
-                priority: -10,
-            },
+            FormattingFunction::Debug => {
+                AttachmentFormattingStyle::new(FormattingFunction::Debug).with_priority(-10)
+            }
         }
     }
 }
@@ -104,11 +101,8 @@ impl AttachmentFormatterHook<ActionRequired> for ActionRequiredFormatter {
         _attachment: ReportAttachmentRef<'_, ActionRequired>,
         _report_formatting_function: FormattingFunction,
     ) -> AttachmentFormattingStyle {
-        AttachmentFormattingStyle {
-            placement: AttachmentFormattingPlacement::Inline,
-            function: FormattingFunction::Display,
-            priority: 100, // High priority - shows before other attachments
-        }
+        // High priority - shows before other attachments
+        AttachmentFormattingStyle::new(FormattingFunction::Display).with_priority(100)
     }
 }
 
