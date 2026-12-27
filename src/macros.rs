@@ -150,11 +150,14 @@ macro_rules! report {
     };
     ($context:expr $(,)?) => {
         {
-            use $crate::__private::kind::*;
+            // Evaluated before the import, since that could shadow names used in it
             let context = $context;
-            let handler = (&&&&Wrap(&context)).handler();
-            let thread_safety = (&context).thread_safety();
-            macro_helper_new_report(handler, thread_safety, context)
+            {
+                use $crate::__private::kind::*;
+                let handler = (&&&&Wrap(&context)).handler();
+                let thread_safety = (&Wrap(&context)).thread_safety();
+                macro_helper_new_report(handler, thread_safety, context)
+            }
         }
     };
     ($fmt:expr, $($arg:tt)*) => {
@@ -263,11 +266,14 @@ macro_rules! report_attachment {
     };
     ($context:expr $(,)?) => {
         {
-            use $crate::__private::kind::*;
+            // Evaluated before the import, since that could shadow names used in it
             let context = $context;
-            let handler = (&&&Wrap(&context)).handler();
-            let thread_safety = (&context).thread_safety();
-            macro_helper_new_report_attachment(handler, thread_safety, context)
+            {
+                use $crate::__private::kind::*;
+                let handler = (&&&Wrap(&context)).handler();
+                let thread_safety = (&Wrap(&context)).thread_safety();
+                macro_helper_new_report_attachment(handler, thread_safety, context)
+            }
         }
     };
     ($fmt:expr, $($arg:tt)*) => {

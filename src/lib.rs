@@ -493,7 +493,7 @@ pub mod __private {
             }
         }
 
-        impl<C> SendSyncKind for C where C: markers::ObjectMarkerFor<markers::SendSync> {}
+        impl<C> SendSyncKind for Wrap<'_, C> where C: markers::ObjectMarkerFor<markers::SendSync> {}
 
         #[doc(hidden)]
         pub trait LocalKind {
@@ -503,7 +503,7 @@ pub mod __private {
             }
         }
 
-        impl<C> LocalKind for &C where C: markers::ObjectMarkerFor<markers::Local> {}
+        impl<C> LocalKind for &Wrap<'_, C> where C: markers::ObjectMarkerFor<markers::Local> {}
 
         #[doc(hidden)]
         pub trait HandlerErrorKind {

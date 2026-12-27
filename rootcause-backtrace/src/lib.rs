@@ -756,7 +756,7 @@ impl Backtrace {
     pub fn capture(filter: &BacktraceFilter) -> Option<Self> {
         let mut initial_filtering = !filter.skipped_initial_crates.is_empty();
         let mut entries: Vec<BacktraceEntry> = Vec::new();
-        let mut total_omitted_frames = 0;
+        let mut total_frames = 0;
 
         let mut delayed_omitted_frame: Option<Frame> = None;
         let mut currently_omitted_crate_name: Option<&'static str> = None;
@@ -768,9 +768,9 @@ impl Backtrace {
                 let (Some(sym), Some(filename_raw)) = (symbol.name(), symbol.filename_raw()) else {
                     return;
                 };
+                total_frames += 1;
 
                 if entries.len() >= filter.max_entry_count {
-                    total_omitted_frames += 1;
                     return;
                 }
 
@@ -780,7 +780,6 @@ impl Backtrace {
                     if let Some(cur_crate_name) = &frame_path.crate_name
                         && filter.skipped_initial_crates.contains(&&**cur_crate_name)
                     {
-                        total_omitted_frames += 1;
                         return;
                     } else {
                         initial_filtering = false;
@@ -793,7 +792,6 @@ impl Backtrace {
                 {
                     delayed_omitted_frame = None;
                     currently_omitted_frames += 1;
-                    total_omitted_frames += 1;
                     return;
                 }
 
@@ -817,7 +815,6 @@ impl Backtrace {
                 {
                     currently_omitted_crate_name = Some(skipped_crate);
                     currently_omitted_frames = 1;
-                    total_omitted_frames += 1;
                     delayed_omitted_frame = Some(Frame {
                         sym_demangled: format!("{sym:#}"),
                         frame_path: Some(frame_path),
@@ -868,18 +865,13 @@ impl Backtrace {
                     }
 
                     if skip {
-                        total_omitted_frames += 1;
                         entries.pop();
                     } else {
                         break;
                     }
                 }
-                BacktraceEntry::OmittedFrames {
-                    skipped_crate,
-                    count,
-                } => {
+                BacktraceEntry::OmittedFrames { skipped_crate, .. } => {
                     if filter.skipped_final_crates.contains(skipped_crate) {
-                        total_omitted_frames += count;
                         entries.pop();
                     } else {
                         break;
@@ -888,7 +880,13 @@ impl Backtrace {
             }
         }
 
-        if entries.is_empty() && total_omitted_frames == 0 {
+        let shown_frames = entries
+            .iter()
+            .filter(|entry| matches!(entry, BacktraceEntry::Frame(_)))
+            .count();
+        let total_omitted_frames = total_frames - shown_frames;
+
+        if total_frames == 0 {
             None
         } else {
             Some(Self {
@@ -1084,6 +1082,9 @@ impl FramePath {
 pub trait BacktraceExt: Sized {
     /// Attaches a captured backtrace to the report using the default filter.
     ///
+    /// The filter can be changed with the same environment variables as
+    /// [`BacktraceCollector::new_from_env`].
+    ///
     /// # Examples
     ///
     /// ```
@@ -1095,7 +1096,7 @@ pub trait BacktraceExt: Sized {
     /// let report = report!(io::Error::other("error")).attach_backtrace();
     /// ```
     fn attach_backtrace(self) -> Self {
-        self.attach_backtrace_with_filter(&BacktraceFilter::DEFAULT)
+        self.attach_backtrace_with_filter(&BacktraceCollector::new_from_env().filter)
     }
 
     /// Attaches a captured backtrace to the report using the specified filter.
