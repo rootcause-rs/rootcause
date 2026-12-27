@@ -3,14 +3,14 @@ use core::{iter::FusedIterator, marker::PhantomData};
 
 use crate::{ReportRef, markers::Dynamic};
 
-/// An iterator over a report and all its descendant reports in depth-first
-/// pre-order.
+/// An iterator over a report and its descendants.
 ///
-/// This iterator yields [`ReportRef`] items, which are references to the reports
-/// in the hierarchy. The traversal order is guaranteed to be depth-first
-/// pre-order: each report is yielded before its descendants, and each child's
-/// entire subtree is yielded before the next sibling. Children are visited in
-/// the order they appear in [`ReportRef::children`].
+/// The order is depth-first pre-order: each report comes before its
+/// descendants, and the whole subtree of a child comes before the next child.
+/// Children have the same order as in [`ReportRef::children`].
+///
+/// It is created with [`Report::iter_reports`](crate::Report::iter_reports) or
+/// [`Report::iter_sub_reports`](crate::Report::iter_sub_reports).
 ///
 /// # Examples
 ///
@@ -84,12 +84,11 @@ impl<'a, O, T> FusedIterator for ReportIter<'a, O, T> {}
 
 impl<'a, O, T> Unpin for ReportIter<'a, O, T> {}
 
-/// An iterator over all contexts that can successfully be downcasted to `D`,
-/// belonging to a report and all its descendants.
+/// An iterator over the contexts of type `D` in a report and all of its
+/// descendants.
 ///
-/// This iterator yields `&D` items, which are references to the reports' contexts
-/// in the hierarchy. Matches are yielded in the same guaranteed depth-first
-/// pre-order as [`ReportIter`].
+/// The order is the same as for [`ReportIter`]. It is created with
+/// [`Report::iter_downcast_context`](crate::Report::iter_downcast_context).
 pub struct DowncastIterator<'a, D, Ownership: 'static, ThreadSafety: 'static> {
     pub(crate) iter: ReportIter<'a, Ownership, ThreadSafety>,
     pub(crate) _phantom: PhantomData<D>,

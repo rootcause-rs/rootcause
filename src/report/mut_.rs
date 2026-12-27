@@ -22,50 +22,40 @@ mod limit_field_access {
 
     /// A mutable reference to a [`Report`].
     ///
-    /// [`ReportMut`] provides mutable access to a report's children and
-    /// attachments while maintaining safe borrowing semantics. Unlike owned
-    /// reports, mutable references cannot be consumed for chaining
-    /// operations like [`Report::context`] or [`Report::attach`].
+    /// It is created with [`Report::as_mut`], and can be used to modify the
+    /// context, attachments and children of the report. It is always the only
+    /// reference to the report, so it has no ownership parameter.
     ///
-    /// # Key Characteristics
+    /// The methods named `into_*`, `attach*` and `downcast_report*` consume the
+    /// [`ReportMut`], and return a reference with the full lifetime `'a`. Use
+    /// [`ReportMut::as_mut`] to keep the original when you call one of them.
     ///
-    /// - **Not `Copy` or `Clone`**: Ensures exclusive mutable access
-    /// - **Lifetime-bound**: Tied to the lifetime of the underlying report
-    /// - **Two type parameters**: Has context type `C` and thread safety marker
-    ///   `T` (no ownership marker since mutable references are always uniquely
-    ///   owned)
+    /// The thread safety cannot be converted, because a [`Local`] reference
+    /// could be used to add values that are not `Send + Sync` to a [`SendSync`]
+    /// report.
     ///
-    /// # Thread Safety
-    ///
-    /// Unlike [`Report`] and [`ReportRef`], you cannot change the thread safety
-    /// marker on [`ReportMut`]:
-    ///
-    /// - You cannot convert [`SendSync`] → [`Local`] because that would allow
-    ///   adding non-thread-safe data to a report that should remain thread-safe
-    /// - You cannot convert [`Local`] → [`SendSync`] because that would allow
-    ///   cloning a child report with thread-local data and sending it across
-    ///   threads
-    ///
-    /// # Common Usage
+    /// # Examples
     ///
     /// ```
+    /// use std::io;
+    ///
     /// use rootcause::{ReportMut, prelude::*};
     ///
-    /// let mut report: Report = report!("error message");
+    /// fn add_hint(mut report: ReportMut<'_>) {
+    ///     let error: Option<&io::Error> = report.downcast_current_context();
+    ///     if error.is_some_and(|error| error.kind() == io::ErrorKind::PermissionDenied) {
+    ///         report.attachments_mut().push("hint: try running with sudo".into());
+    ///     }
+    /// }
     ///
-    /// // Get mutable access to modify children or attachments
-    /// let mut report_mut: ReportMut<'_> = report.as_mut();
-    /// report_mut
-    ///     .children_mut()
-    ///     .push(report!("child error").into_cloneable());
-    ///
-    /// println!("{}", report);
+    /// let error = io::Error::from(io::ErrorKind::PermissionDenied);
+    /// let mut report: Report = report!(error).into_dynamic();
+    /// add_hint(report.as_mut());
+    /// assert!(report.to_string().contains("hint: try running with sudo"));
     /// ```
     ///
     /// [`Report`]: crate::Report
-    /// [`Report::context`]: crate::Report::context
-    /// [`Report::attach`]: crate::Report::attach
-    /// [`ReportRef`]: crate::ReportRef
+    /// [`Report::as_mut`]: crate::Report::as_mut
     /// [`SendSync`]: crate::markers::SendSync
     /// [`Local`]: crate::markers::Local
     //
@@ -225,47 +215,50 @@ mod limit_field_access {
 pub use limit_field_access::ReportMut;
 
 impl<'a, C: Sized, T> ReportMut<'a, C, T> {
-    /// Returns a reference to the current context.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut};
-    /// # struct MyError;
-    /// # let my_error = MyError;
-    /// # let mut report: Report<MyError> = report!(my_error);
-    /// let report_mut: ReportMut<'_, MyError> = report.as_mut();
-    /// let context: &MyError = report_mut.current_context();
-    /// ```
+    /// Returns a reference to the context.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context(&self) -> &C {
         self.as_ref().current_context()
     }
 
-    /// Returns a mutable reference to the current context.
+    /// Returns a mutable reference to the context.
     ///
     /// # Examples
+    ///
     /// ```
-    /// # use rootcause::{prelude::*, ReportMut};
-    /// # let mut report: Report<String> = report!("An error occurred".to_string());
-    /// let mut report_mut: ReportMut<'_, String> = report.as_mut();
-    /// let context: &mut String = report_mut.current_context_mut();
-    /// context.push_str(" and that's bad");
+    /// use rootcause::{ReportMut, prelude::*};
+    ///
+    /// fn redact(mut report: ReportMut<'_, String>, secret: &str) {
+    ///     let message: &mut String = report.current_context_mut();
+    ///     *message = message.replace(secret, "[redacted]");
+    ///     report.attachments_mut().push("The token was redacted".into());
+    /// }
+    ///
+    /// let mut report: Report<String> = report!(String::from("Invalid token: abc123"));
+    /// redact(report.as_mut(), "abc123");
+    /// assert_eq!(report.current_context(), "Invalid token: [redacted]");
     /// ```
     #[must_use]
     pub fn current_context_mut(&mut self) -> &mut C {
         self.as_mut().into_current_context_mut()
     }
 
-    /// Turns the [`ReportMut`] into a mutable reference to the current context
-    /// with the same lifetime.
+    /// Like [`ReportMut::current_context_mut`], but consumes the [`ReportMut`]
+    /// and returns a reference with the lifetime `'a`.
     ///
     /// # Examples
+    ///
     /// ```
-    /// # use rootcause::{prelude::*, ReportMut};
-    /// # let mut report: Report<String> = report!("An error occurred".to_string());
-    /// let report_mut: ReportMut<'_, String> = report.as_mut();
-    /// let context: &mut String = report_mut.into_current_context_mut();
-    /// context.push_str(" and that's bad");
+    /// use rootcause::{ReportMut, prelude::*};
+    ///
+    /// fn message<'a>(report: ReportMut<'a, String>) -> &'a mut String {
+    ///     report.into_current_context_mut()
+    /// }
+    ///
+    /// let mut report: Report<String> = report!(String::from("Connection closed"));
+    /// message(report.as_mut()).push_str(" by the server");
+    /// assert_eq!(report.current_context(), "Connection closed by the server");
     /// ```
     #[must_use]
     pub fn into_current_context_mut(self) -> &'a mut C {
@@ -281,45 +274,26 @@ impl<'a, C: Sized, T> ReportMut<'a, C, T> {
 }
 
 impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
-    /// Returns an immutable reference to the child reports.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut, report_collection::ReportCollection};
-    /// let mut report: Report = report!("error message");
-    /// let report_mut: ReportMut<'_> = report.as_mut();
-    /// let children: &ReportCollection = report_mut.children();
-    /// assert_eq!(children.len(), 0); // The report has just been created, so it has no children
-    /// ```
+    /// Returns the children.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn children(&self) -> &ReportCollection<Dynamic, T> {
         self.as_ref().children()
     }
 
-    /// Returns a mutable reference to the child reports.
+    /// Returns a mutable reference to the children.
     ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut, report_collection::ReportCollection};
-    /// # let mut report = report!("error message");
-    /// let mut report_mut: ReportMut<'_> = report.as_mut();
-    /// let children_mut: &mut ReportCollection = report_mut.children_mut();
-    /// ```
+    /// See [`Report::children_mut`](crate::Report::children_mut) for an
+    /// example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn children_mut(&mut self) -> &mut ReportCollection<Dynamic, T> {
         self.as_mut().into_children_mut()
     }
 
-    /// Consumes the [`ReportMut`] and returns a mutable reference to the child
-    /// reports with the same lifetime.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut, report_collection::ReportCollection};
-    /// # let mut report = report!("error message");
-    /// let report_mut: ReportMut<'_> = report.as_mut();
-    /// let children_mut: &mut ReportCollection = report_mut.into_children_mut();
-    /// ```
+    /// Like [`ReportMut::children_mut`], but consumes the [`ReportMut`] and
+    /// returns a reference with the lifetime `'a`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn into_children_mut(self) -> &'a mut ReportCollection<Dynamic, T> {
         // SAFETY:
@@ -349,15 +323,10 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         }
     }
 
-    /// Returns an immutable reference to the attachments.
+    /// Returns the attachments.
     ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut, report_attachments::ReportAttachments};
-    /// # let mut report = report!("error message");
-    /// let report_mut: ReportMut<'_> = report.as_mut();
-    /// let attachments: &ReportAttachments = report_mut.attachments();
-    /// ```
+    /// See [`Report::attachments`](crate::Report::attachments) for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn attachments(&self) -> &ReportAttachments<T> {
         self.as_ref().attachments()
@@ -365,29 +334,23 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
 
     /// Returns a mutable reference to the attachments.
     ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut, report_attachments::ReportAttachments};
-    /// # let mut report = report!("error message");
-    /// let mut report_mut: ReportMut<'_> = report.as_mut();
-    /// let attachments_mut: &mut ReportAttachments = report_mut.attachments_mut();
-    /// ```
+    /// See [`Report::attachments_mut`](crate::Report::attachments_mut) for an
+    /// example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn attachments_mut(&mut self) -> &mut ReportAttachments<T> {
         self.as_mut().into_attachments_mut()
     }
 
-    /// Adds a new attachment.
+    /// Adds an attachment to the report, and returns the reference.
     ///
-    /// This is a convenience method used for chaining method calls; it consumes
-    /// the [`ReportMut`] and returns it.
-    ///
-    /// If you want more direct control over the attachments, you can use the
-    /// [`ReportMut::attachments_mut`].
+    /// The attachment is formatted with [`handlers::Display`].
     ///
     /// # Examples
+    ///
     /// ```
-    /// # use rootcause::prelude::*;
+    /// use rootcause::prelude::*;
+    ///
     /// let mut report: Report = report!("Connection refused");
     /// report.as_mut().attach("host: db.example.com");
     /// assert!(report.to_string().contains("host: db.example.com"));
@@ -401,24 +364,13 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         self
     }
 
-    /// Adds a new attachment.
+    /// Like [`ReportMut::attach`], but uses the handler `H` to format the
+    /// attachment.
     ///
-    /// This is a convenience method used for chaining method calls; it consumes
-    /// the [`Report`] and returns it.
-    ///
-    /// If you want more direct control over the attachments, you can use the
-    /// [`Report::attachments_mut`].
-    ///
-    /// [`Report`]: crate::Report
-    /// [`Report::attachments_mut`]: crate::Report::attachments_mut
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// let mut report: Report = report!("error message");
-    /// let mut report_mut = report.as_mut();
-    /// report_mut = report_mut.attach_custom::<handlers::Display, _>("info");
-    /// ```
+    /// See
+    /// [`ResultExt::attach_custom`](crate::prelude::ResultExt::attach_custom)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn attach_custom<H, A>(mut self, attachment: A) -> Self
     where
         A: markers::ObjectMarkerFor<T>,
@@ -429,16 +381,9 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         self
     }
 
-    /// Consumes the [`ReportMut`] and returns a mutable reference to the
-    /// attachments with the same lifetime.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut, report_attachments::ReportAttachments};
-    /// # let mut report = report!("error message");
-    /// let report_mut: ReportMut<'_> = report.as_mut();
-    /// let attachments_mut: &mut ReportAttachments = report_mut.into_attachments_mut();
-    /// ```
+    /// Like [`ReportMut::attachments_mut`], but consumes the [`ReportMut`] and
+    /// returns a reference with the lifetime `'a`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn into_attachments_mut(self) -> &'a mut ReportAttachments<T> {
         // SAFETY:
@@ -463,30 +408,10 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         unsafe { ReportAttachments::from_raw_mut(raw) }
     }
 
-    /// Changes the context type of the [`ReportMut`] to [`Dynamic`].
+    /// Converts the context type to [`Dynamic`].
     ///
-    /// Calling this method is equivalent to calling `report.into()`, however
-    /// this method has been restricted to only change the context mode to
-    /// [`Dynamic`].
-    ///
-    /// This method can be useful to help with type inference or to improve code
-    /// readability, as it more clearly communicates intent.
-    ///
-    /// This method does not actually modify the report in any way. It only has
-    /// the effect of "forgetting" that the context actually has the
-    /// type `C`.
-    ///
-    /// To get back the report with a concrete `C` you can use the method
-    /// [`ReportMut::downcast_report`].
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut, markers::Dynamic};
-    /// # struct MyError;
-    /// # let mut report = report!(MyError);
-    /// let report: ReportMut<'_, MyError> = report.as_mut();
-    /// let local_report: ReportMut<'_, Dynamic> = report.into_dynamic();
-    /// ```
+    /// Use [`ReportMut::downcast_report`] to convert the reference back.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn into_dynamic(self) -> ReportMut<'a, Dynamic, T> {
         // SAFETY:
@@ -511,16 +436,8 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         }
     }
 
-    /// Returns an immutable reference to the report.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut, ReportRef};
-    /// # struct MyError;
-    /// # let mut report = report!(MyError);
-    /// let report_mut: ReportMut<'_, MyError> = report.as_mut();
-    /// let report_ref: ReportRef<'_, MyError, markers::Uncloneable> = report_mut.as_ref();
-    /// ```
+    /// Returns a [`ReportRef`] that borrows from this reference.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn as_ref(&self) -> ReportRef<'_, C, Uncloneable, T> {
         let raw = self.as_raw_ref();
@@ -536,17 +453,9 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         unsafe { ReportRef::<C, Uncloneable, T>::from_raw(raw) }
     }
 
-    /// Consumes the [`ReportMut`] and returns a [`ReportRef`] with same
-    /// lifetime.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut, ReportRef};
-    /// # struct MyError;
-    /// # let mut report = report!(MyError);
-    /// let report_mut: ReportMut<'_, MyError> = report.as_mut();
-    /// let report_ref: ReportRef<'_, MyError, markers::Uncloneable> = report_mut.into_ref();
-    /// ```
+    /// Like [`ReportMut::as_ref`], but consumes the [`ReportMut`] and returns a
+    /// reference with the lifetime `'a`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn into_ref(self) -> ReportRef<'a, C, Uncloneable, T> {
         // SAFETY:
@@ -567,21 +476,28 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         unsafe { ReportRef::<C, Uncloneable, T>::from_raw(raw) }
     }
 
-    /// Reborrows the [`ReportMut`] to return a new [`ReportMut`] with a shorter
-    /// lifetime
+    /// Returns a new [`ReportMut`] that borrows from this one.
+    ///
+    /// Use this to pass a [`ReportMut`] to a function without giving up
+    /// ownership of it.
     ///
     /// # Examples
+    ///
     /// ```
-    /// # use rootcause::{prelude::*, ReportMut};
-    /// # struct MyError;
-    /// # let mut report = report!(MyError);
-    /// let mut report_mut: ReportMut<'_, MyError> = report.as_mut();
-    /// {
-    ///     // Create a new mutable reference with a shorter lifetime
-    ///     let mut borrowed_report_mut: ReportMut<'_, MyError> = report_mut.as_mut();
+    /// use rootcause::{ReportMut, prelude::*};
+    ///
+    /// fn add_host(mut report: ReportMut<'_>) {
+    ///     report.attachments_mut().push("host: db.example.com".into());
     /// }
-    /// // After dropping the inner reference report, we can still use the outer one
-    /// let _context: &MyError = report_mut.current_context();
+    ///
+    /// fn add_details(mut report: ReportMut<'_>) {
+    ///     add_host(report.as_mut());
+    ///     report.attachments_mut().push("port: 5432".into());
+    /// }
+    ///
+    /// let mut report: Report = report!("Connection refused");
+    /// add_details(report.as_mut());
+    /// assert!(report.to_string().contains("port: 5432"));
     /// ```
     #[must_use]
     pub fn as_mut(&mut self) -> ReportMut<'_, C, T> {
@@ -605,234 +521,81 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         unsafe { ReportMut::from_raw(raw) }
     }
 
-    /// Returns an iterator over the complete report hierarchy including this
-    /// report.
+    /// Iterates over this report and all of its descendants.
     ///
-    /// The iterator yields this report first, followed by its descendants in
-    /// the depth-first pre-order guaranteed by [`ReportIter`]. Unlike
-    /// [`ReportMut::iter_sub_reports`], this method includes the report on
-    /// which it was called as the first item in the iteration.
-    ///
-    /// Since this is a mutable reference, the returned iterator references are
-    /// [`Uncloneable`] to ensure proper borrowing semantics.
-    ///
-    /// See also: [`ReportMut::iter_sub_reports`] for iterating only over child
-    /// reports with cloneable references.
-    ///
-    /// [`Uncloneable`]: crate::markers::Uncloneable
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut};
-    /// // Create base reports
-    /// let error1: Report = report!("error 1");
-    /// let error2: Report = report!("error 2");
-    ///
-    /// // Build hierarchy using .context() which creates new nodes
-    /// let with_context1 = error1.context("context for error 1");
-    /// let with_context2 = error2.context("context for error 2");
-    ///
-    /// // Create root that contains both context nodes as children
-    /// let mut root = report!("root error").context("context for root error");
-    /// root.children_mut()
-    ///     .push(with_context1.into_dynamic().into_cloneable());
-    /// root.children_mut()
-    ///     .push(with_context2.into_dynamic().into_cloneable());
-    ///
-    /// let root_mut: ReportMut<'_, &'static str> = root.as_mut();
-    ///
-    /// let all_reports: Vec<String> = root_mut
-    ///     .iter_reports()
-    ///     .map(|report| report.format_current_context().to_string())
-    ///     .collect();
-    ///
-    /// assert_eq!(all_reports[0], "context for root error"); // Current report is included
-    /// assert_eq!(all_reports[1], "root error");
-    /// assert_eq!(all_reports[2], "context for error 1");
-    /// assert_eq!(all_reports.len(), 6);
-    /// ```
+    /// See [`ReportIter`] for the order. The returned references are
+    /// [`Uncloneable`]. Use [`ReportMut::iter_sub_reports`] if you need
+    /// [`Cloneable`] references. See
+    /// [`Report::iter_reports`](crate::Report::iter_reports) for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn iter_reports(&self) -> ReportIter<'_, Uncloneable, T> {
         self.as_ref().iter_reports()
     }
 
-    /// Returns an iterator over child reports in the report hierarchy
-    /// (excluding this report).
+    /// Iterates over all descendants of this report.
     ///
-    /// The iterator yields the descendants of this report in the depth-first
-    /// pre-order guaranteed by [`ReportIter`].
-    /// Unlike [`ReportMut::iter_reports`], this method does NOT include the
-    /// report on which it was called - only its descendants.
-    ///
-    /// This method always returns cloneable report references, making it
-    /// suitable for scenarios where you need to store or pass around the
-    /// report references.
-    ///
-    /// See also: [`ReportMut::iter_reports`] for iterating over all reports
-    /// including the current one.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut};
-    /// // Create base reports
-    /// let error1: Report = report!("error 1");
-    /// let error2: Report = report!("error 2");
-    ///
-    /// // Build hierarchy using .context() which creates new nodes
-    /// let with_context1 = error1.context("context for error 1");
-    /// let with_context2 = error2.context("context for error 2");
-    ///
-    /// // Create root that contains both context nodes as children
-    /// let mut root = report!("root error").context("context for root error");
-    /// root.children_mut()
-    ///     .push(with_context1.into_dynamic().into_cloneable());
-    /// root.children_mut()
-    ///     .push(with_context2.into_dynamic().into_cloneable());
-    ///
-    /// let root_mut: ReportMut<'_, &'static str> = root.as_mut();
-    ///
-    /// let sub_reports: Vec<String> = root_mut
-    ///     .iter_sub_reports()
-    ///     .map(|report| report.format_current_context().to_string())
-    ///     .collect();
-    ///
-    /// // Current "root" report is NOT included in the results
-    /// assert_eq!(sub_reports[0], "root error");
-    /// assert_eq!(sub_reports[1], "context for error 1");
-    /// assert_eq!(sub_reports.len(), 5);
-    /// ```
+    /// See [`ReportIter`] for the order. The returned references are always
+    /// [`Cloneable`]. See
+    /// [`Report::iter_sub_reports`](crate::Report::iter_sub_reports) for an
+    /// example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn iter_sub_reports(&self) -> ReportIter<'_, Cloneable, T> {
         self.as_ref().iter_sub_reports()
     }
 
-    /// Returns the [`TypeId`] of the current context.
+    /// Returns the [`TypeId`] of the context.
     ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut, markers::Dynamic};
-    /// # use core::any::TypeId;
-    /// # struct MyError;
-    /// # let mut report = report!(MyError);
-    /// let report_mut: ReportMut<'_, MyError> = report.as_mut();
-    /// let type_id = report_mut.current_context_type_id();
-    /// assert_eq!(type_id, TypeId::of::<MyError>());
-    ///
-    /// let report_mut: ReportMut<'_, Dynamic> = report_mut.into_dynamic();
-    /// let type_id = report_mut.current_context_type_id();
-    /// assert_eq!(type_id, TypeId::of::<MyError>());
-    /// ```
+    /// See
+    /// [`Report::current_context_type_id`](crate::Report::current_context_type_id)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context_type_id(&self) -> TypeId {
         self.as_raw_ref().context_type_id()
     }
 
-    /// Returns the [`core::any::type_name`] of the current context.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportMut, markers::Dynamic};
-    /// # use core::any::TypeId;
-    /// # struct MyError;
-    /// # let mut report = report!(MyError);
-    /// let report_mut: ReportMut<'_, MyError> = report.as_mut();
-    /// let type_name = report_mut.current_context_type_name();
-    /// assert_eq!(type_name, core::any::type_name::<MyError>());
-    ///
-    /// let report_mut: ReportMut<'_, Dynamic> = report_mut.into_dynamic();
-    /// let type_name = report_mut.current_context_type_name();
-    /// assert_eq!(type_name, core::any::type_name::<MyError>());
-    /// ```
+    /// Returns the name of the type of the context, as returned by
+    /// [`core::any::type_name`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context_type_name(&self) -> &'static str {
         self.as_raw_ref().context_type_name()
     }
 
-    /// Returns the [`TypeId`] of the handler used for the current context.
+    /// Returns the [`TypeId`] of the [handler](crate::handlers) that formats
+    /// the context.
     ///
-    /// This can be useful for debugging or introspection to understand which
-    /// handler was used to format the context.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// # use core::any::TypeId;
-    /// let mut report = Report::new_sendsync_custom::<handlers::Debug>("error message");
-    /// let report_mut = report.as_mut();
-    /// let handler_type = report_mut.current_context_handler_type_id();
-    /// assert_eq!(handler_type, TypeId::of::<handlers::Debug>());
-    /// ```
+    /// See
+    /// [`Report::current_context_handler_type_id`](crate::Report::current_context_handler_type_id)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context_handler_type_id(&self) -> TypeId {
         self.as_raw_ref().context_handler_type_id()
     }
 
-    /// Returns a [`&dyn Any`](Any) view of the current context.
+    /// Returns the context as a [`&dyn Any`](Any).
     ///
-    /// This is the most general accessor for the current context: it works
-    /// whether the context type `C` is known at compile time or erased to
-    /// [`Dynamic`]. The returned reference can be downcast using
-    /// `<dyn Any>::downcast_ref` and interoperates with
-    /// any code that accepts `&dyn Any`.
-    ///
-    /// For mutable access, use [`current_context_as_any_mut`] or
-    /// [`into_current_context_as_any_mut`].
-    ///
-    /// [`Dynamic`]: crate::markers::Dynamic
-    /// [`current_context_as_any_mut`]: ReportMut::current_context_as_any_mut
-    /// [`into_current_context_as_any_mut`]: ReportMut::into_current_context_as_any_mut
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// # use core::any::Any;
-    /// # struct MyError;
-    /// # let mut report = report!(MyError);
-    /// let report_mut = report.as_mut();
-    /// let any: &dyn Any = report_mut.current_context_as_any();
-    /// assert!(any.is::<MyError>());
-    /// ```
+    /// See
+    /// [`Report::current_context_as_any`](crate::Report::current_context_as_any)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context_as_any(&self) -> &(dyn Any + 'static) {
         self.as_raw_ref().context_as_any()
     }
 
-    /// Returns a [`&mut dyn Any`](Any) view of the current context.
-    ///
-    /// The returned reference can be downcast using
-    /// `<dyn Any>::downcast_mut`.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// # use core::any::Any;
-    /// # let mut report: Report<String> = report!("An error occurred".to_string());
-    /// let mut report_mut = report.as_mut();
-    /// let any: &mut dyn Any = report_mut.current_context_as_any_mut();
-    /// if let Some(s) = any.downcast_mut::<String>() {
-    ///     s.push_str(" and that's bad");
-    /// }
-    /// ```
+    /// Like [`ReportMut::current_context_as_any`], but returns a mutable
+    /// reference.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context_as_any_mut(&mut self) -> &mut (dyn Any + 'static) {
         self.as_mut().into_current_context_as_any_mut()
     }
 
-    /// Consumes the [`ReportMut`] and returns a [`&mut dyn Any`](Any) view of
-    /// the current context with the same lifetime.
-    ///
-    /// The returned reference can be downcast using
-    /// `<dyn Any>::downcast_mut`.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// # use core::any::Any;
-    /// # let mut report: Report<String> = report!("An error occurred".to_string());
-    /// let report_mut = report.as_mut();
-    /// let any: &mut dyn Any = report_mut.into_current_context_as_any_mut();
-    /// if let Some(s) = any.downcast_mut::<String>() {
-    ///     s.push_str(" and that's bad");
-    /// }
-    /// ```
+    /// Like [`ReportMut::current_context_as_any_mut`], but consumes the
+    /// [`ReportMut`] and returns a reference with the lifetime `'a`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn into_current_context_as_any_mut(self) -> &'a mut (dyn Any + 'static) {
         // SAFETY:
@@ -841,33 +604,23 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         raw.into_context_as_any_mut()
     }
 
-    /// Returns the error source if the context implements [`Error`].
+    /// Returns the [`source`](core::error::Error::source) of the context.
     ///
-    /// [`Error`]: core::error::Error
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// let mut report: Report = report!("error message");
-    /// let report_mut = report.as_mut();
-    /// let source = report_mut.current_context_error_source();
-    /// assert!(source.is_none()); // The context does not implement Error, so no source
-    /// ```
+    /// See
+    /// [`Report::current_context_error_source`](crate::Report::current_context_error_source)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context_error_source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         self.as_raw_ref().context_source()
     }
 
-    /// Formats the current context with hook processing.
+    /// Formats only the context, without attachments and children.
     ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// let mut report: Report = report!("error message");
-    /// let report_mut = report.as_mut();
-    /// let formatted = report_mut.format_current_context();
-    /// println!("{formatted}");
-    /// ```
+    /// See
+    /// [`Report::format_current_context`](crate::Report::format_current_context)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn format_current_context(&self) -> impl core::fmt::Display + core::fmt::Debug {
         let report = self.as_ref().into_dynamic().into_uncloneable().into_local();
@@ -878,16 +631,10 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         )
     }
 
-    /// Formats the current context without hook processing.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// let mut report: Report = report!("error message");
-    /// let report_mut = report.as_mut();
-    /// let formatted = report_mut.format_current_context_unhooked();
-    /// println!("{formatted}");
-    /// ```
+    /// Like [`ReportMut::format_current_context`], but ignores the installed
+    /// [context formatters](crate::hooks::context_formatter) and always uses
+    /// the [handler](crate::handlers) of the context.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn format_current_context_unhooked(&self) -> impl core::fmt::Display + core::fmt::Debug {
         format_helper(
@@ -897,31 +644,11 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         )
     }
 
-    /// Formats the entire report using a specific report formatting hook.
+    /// Formats the report with the given formatter, instead of the installed
+    /// one.
     ///
-    /// This method allows you to format a report with a custom formatter
-    /// without globally registering it. This is useful for:
-    /// - One-off custom formatting
-    /// - Testing different formatters
-    /// - Using different formatters in different parts of your application
-    ///
-    /// Unlike the default [`Display`](core::fmt::Display) and
-    /// [`Debug`](core::fmt::Debug) implementations which use the
-    /// globally registered hook, this method uses the hook you provide
-    /// directly.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{hooks::builtin_hooks::report_formatter::DefaultReportFormatter, prelude::*};
-    ///
-    /// let mut report = report!("error message");
-    /// let report_mut = report.as_mut();
-    ///
-    /// // Format with ASCII-only output (no Unicode or ANSI colors)
-    /// let formatted = report_mut.format_with(&DefaultReportFormatter::ASCII);
-    /// println!("{}", formatted);
-    /// ```
+    /// See [`Report::format_with`](crate::Report::format_with) for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn format_with<H>(&self, hook: &H) -> impl core::fmt::Display + core::fmt::Debug
     where
@@ -930,26 +657,13 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         self.as_ref().format_with(hook)
     }
 
-    /// Gets the preferred formatting style for the context with hook
-    /// processing.
+    /// Returns how the context should be formatted, when the report itself is
+    /// formatted with the given function.
     ///
-    /// # Arguments
-    ///
-    /// - `report_formatting_function`: Whether the report in which this context
-    ///   will be embedded is being formatted using [`Display`] formatting or
-    ///   [`Debug`]
-    ///
-    /// [`Display`]: core::fmt::Display
-    /// [`Debug`]: core::fmt::Debug
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// let mut report: Report = report!("error message");
-    /// let report_mut = report.as_mut();
-    /// let style =
-    ///     report_mut.preferred_context_formatting_style(handlers::FormattingFunction::Display);
-    /// ```
+    /// See
+    /// [`Report::preferred_context_formatting_style`](crate::Report::preferred_context_formatting_style)
+    /// for more information.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn preferred_context_formatting_style(
         &self,
@@ -962,26 +676,10 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
         )
     }
 
-    /// Gets the preferred formatting style for the context without hook
-    /// processing.
-    ///
-    /// # Arguments
-    ///
-    /// - `report_formatting_function`: Whether the report in which this context
-    ///   will be embedded is being formatted using [`Display`] formatting or
-    ///   [`Debug`]
-    ///
-    /// [`Display`]: core::fmt::Display
-    /// [`Debug`]: core::fmt::Debug
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// let mut report: Report = report!("error message");
-    /// let report_mut = report.as_mut();
-    /// let style = report_mut
-    ///     .preferred_context_formatting_style_unhooked(handlers::FormattingFunction::Display);
-    /// ```
+    /// Like [`ReportMut::preferred_context_formatting_style`], but ignores the
+    /// installed [context formatters](crate::hooks::context_formatter) and
+    /// always uses the [handler](crate::handlers) of the context.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn preferred_context_formatting_style_unhooked(
         &self,
@@ -991,15 +689,11 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
             .preferred_context_formatting_style(report_formatting_function)
     }
 
-    /// Returns the number of references to this report.
+    /// Returns the number of owned [`Report`](crate::Report)s that share this
+    /// allocation.
     ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// let mut report: Report = report!("error message");
-    /// let report_mut = report.as_mut();
-    /// assert_eq!(report_mut.strong_count(), 1);
-    /// ```
+    /// This is always 1.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn strong_count(&self) -> usize {
         self.as_raw_ref().strong_count()
@@ -1007,21 +701,12 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
 }
 
 impl<'a, T> ReportMut<'a, Dynamic, T> {
-    /// Attempts to downcast the current context to a specific type.
+    /// Returns a reference to the context if it is of type `C`.
     ///
-    /// Returns `Some(&C)` if the current context is of type `C`, otherwise
-    /// returns `None`.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// # struct MyError;
-    /// let report: Report<MyError> = report!(MyError);
-    /// let mut dyn_report: Report = report.into_dynamic();
-    /// let mut_report = dyn_report.as_mut();
-    /// let context: Option<&MyError> = mut_report.downcast_current_context();
-    /// assert!(context.is_some());
-    /// ```
+    /// See
+    /// [`Report::downcast_current_context`](crate::Report::downcast_current_context)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn downcast_current_context<C>(&self) -> Option<&C>
     where
@@ -1030,20 +715,28 @@ impl<'a, T> ReportMut<'a, Dynamic, T> {
         self.as_ref().downcast_current_context()
     }
 
-    /// Attempts to downcast the current context to a specific type.
-    ///
-    /// Returns `Some(&mut C)` if the current context is of type `C`, otherwise
-    /// returns `None`.
+    /// Returns a mutable reference to the context if it is of type `C`.
     ///
     /// # Examples
+    ///
     /// ```
-    /// # use rootcause::prelude::*;
-    /// # struct MyError;
-    /// let report: Report<MyError> = report!(MyError);
-    /// let mut dyn_report: Report = report.into_dynamic();
-    /// let mut mut_report = dyn_report.as_mut();
-    /// let context: Option<&mut MyError> = mut_report.downcast_current_context_mut();
-    /// assert!(context.is_some());
+    /// use rootcause::prelude::*;
+    ///
+    /// #[derive(Debug)]
+    /// struct Unavailable {
+    ///     attempts: u32,
+    /// }
+    /// # impl std::fmt::Display for Unavailable {
+    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    /// #         write!(f, "unavailable after {} attempts", self.attempts)
+    /// #     }
+    /// # }
+    ///
+    /// let mut report: Report = report!(Unavailable { attempts: 1 }).into_dynamic();
+    /// if let Some(error) = report.as_mut().downcast_current_context_mut::<Unavailable>() {
+    ///     error.attempts += 1;
+    /// }
+    /// assert_eq!(report.downcast_current_context::<Unavailable>().unwrap().attempts, 2);
     /// ```
     #[must_use]
     pub fn downcast_current_context_mut<C>(&mut self) -> Option<&mut C>
@@ -1054,32 +747,16 @@ impl<'a, T> ReportMut<'a, Dynamic, T> {
         Some(report.into_current_context_mut())
     }
 
-    /// Downcasts the current context to a specific type without checking.
+    /// Like [`ReportMut::downcast_current_context`], but does not check the
+    /// type.
     ///
     /// # Safety
     ///
     /// The caller must ensure:
     ///
-    /// 1. The current context is actually of type `C` (can be verified by
-    ///    calling [`current_context_type_id()`] first)
-    ///
-    /// [`current_context_type_id()`]: ReportMut::current_context_type_id
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// # use core::any::TypeId;
-    /// # struct MyError;
-    /// let report: Report<MyError> = report!(MyError);
-    /// let mut dyn_report: Report = report.into_dynamic();
-    /// let mut_report = dyn_report.as_mut();
-    ///
-    /// // Verify the type first
-    /// if mut_report.current_context_type_id() == TypeId::of::<MyError>() {
-    ///     // SAFETY: We verified the type matches
-    ///     let context: &MyError = unsafe { mut_report.downcast_current_context_unchecked() };
-    /// }
-    /// ```
+    /// 1. The current context is of type `C`. You can check this with
+    ///    [`ReportMut::current_context_type_id`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub unsafe fn downcast_current_context_unchecked<C>(&self) -> &C
     where
@@ -1092,32 +769,16 @@ impl<'a, T> ReportMut<'a, Dynamic, T> {
         unsafe { report.downcast_current_context_unchecked() }
     }
 
-    /// Downcasts the current context to a specific type without checking.
+    /// Like [`ReportMut::downcast_current_context_mut`], but does not check the
+    /// type.
     ///
     /// # Safety
     ///
     /// The caller must ensure:
     ///
-    /// 1. The current context is actually of type `C` (can be verified by
-    ///    calling [`current_context_type_id()`] first)
-    ///
-    /// [`current_context_type_id()`]: ReportMut::current_context_type_id
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// # use core::any::TypeId;
-    /// # struct MyError;
-    /// let report: Report<MyError> = report!(MyError);
-    /// let mut dyn_report: Report = report.into_dynamic();
-    /// let mut mut_report = dyn_report.as_mut();
-    ///
-    /// // Verify the type first
-    /// if mut_report.current_context_type_id() == TypeId::of::<MyError>() {
-    ///     // SAFETY: We verified the type matches
-    ///     let context: &mut MyError = unsafe { mut_report.downcast_current_context_mut_unchecked() };
-    /// }
-    /// ```
+    /// 1. The current context is of type `C`. You can check this with
+    ///    [`ReportMut::current_context_type_id`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub unsafe fn downcast_current_context_mut_unchecked<C>(&mut self) -> &mut C
     where
         C: Sized + 'static,
@@ -1131,21 +792,13 @@ impl<'a, T> ReportMut<'a, Dynamic, T> {
         report.into_current_context_mut()
     }
 
-    /// Attempts to downcast the entire report to a specific context type.
+    /// Converts the context type from [`Dynamic`] to `C`, if the context is of
+    /// that type.
     ///
-    /// Returns `Ok(ReportMut<C>)` if the current context is of type `C`,
-    /// otherwise returns `Err(self)` with the original report.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// # struct MyError;
-    /// let report: Report<MyError> = report!(MyError);
-    /// let mut dyn_report: Report = report.into_dynamic();
-    /// let mut_report = dyn_report.as_mut();
-    /// let downcasted: Result<_, _> = mut_report.downcast_report::<MyError>();
-    /// assert!(downcasted.is_ok());
-    /// ```
+    /// Otherwise, the reference is returned unchanged as an `Err`. See
+    /// [`Report::downcast_report`](crate::Report::downcast_report) for an
+    /// example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn downcast_report<C>(self) -> Result<ReportMut<'a, C, T>, ReportMut<'a, Dynamic, T>>
     where
         C: Sized + 'static,
@@ -1161,32 +814,15 @@ impl<'a, T> ReportMut<'a, Dynamic, T> {
         }
     }
 
-    /// Downcasts the entire report to a specific context type without checking.
+    /// Like [`ReportMut::downcast_report`], but does not check the type.
     ///
     /// # Safety
     ///
     /// The caller must ensure:
     ///
-    /// 1. The current context is actually of type `C` (can be verified by
-    ///    calling [`current_context_type_id()`] first)
-    ///
-    /// [`current_context_type_id()`]: ReportMut::current_context_type_id
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// # use core::any::TypeId;
-    /// # struct MyError;
-    /// let report: Report<MyError> = report!(MyError);
-    /// let mut dyn_report: Report = report.into_dynamic();
-    /// let mut_report = dyn_report.as_mut();
-    ///
-    /// // Verify the type first
-    /// if mut_report.current_context_type_id() == TypeId::of::<MyError>() {
-    ///     // SAFETY: We verified the type matches
-    ///     let downcasted = unsafe { mut_report.downcast_report_unchecked::<MyError>() };
-    /// }
-    /// ```
+    /// 1. The current context is of type `C`. You can check this with
+    ///    [`ReportMut::current_context_type_id`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub unsafe fn downcast_report_unchecked<C>(self) -> ReportMut<'a, C, T>
     where
@@ -1226,51 +862,17 @@ impl<'a, C: ?Sized, T> core::fmt::Debug for ReportMut<'a, C, T> {
 }
 
 impl<'a, C: ?Sized> ReportMut<'a, C, SendSync> {
-    /// Returns a `Send + Sync` `&dyn Error` view of this mutable report
-    /// reference.
-    ///
-    /// The returned trait object formats using the report's [`Display`] and
-    /// [`Debug`] implementations and returns [`None`] from [`Error::source`].
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// use std::error::Error;
-    ///
-    /// let mut report: Report = report!("file missing");
-    /// let report_mut = report.as_mut();
-    /// let err: &(dyn Error + Send + Sync) = report_mut.as_dyn_error();
-    /// assert!(err.to_string().contains("file missing"));
-    /// ```
-    ///
-    /// [`Display`]: core::fmt::Display
-    /// [`Debug`]: core::fmt::Debug
-    /// [`Error::source`]: core::error::Error::source
+    /// Like [`Report::as_dyn_error`](crate::Report::as_dyn_error).
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn as_dyn_error(&self) -> &(dyn core::error::Error + Send + Sync + 'a) {
         ErrorNoSourceWrapper::new(self)
     }
 }
 
 impl<'a, C: ?Sized> ReportMut<'a, C, Local> {
-    /// Returns a `&dyn Error` view of this mutable report reference.
-    ///
-    /// The returned trait object formats using the report's [`Display`] and
-    /// [`Debug`] implementations and returns [`None`] from [`Error::source`].
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, markers::Local};
-    /// use std::error::Error;
-    ///
-    /// let mut report: Report<_, _, Local> = report!("file missing").into_local();
-    /// let report_mut = report.as_mut();
-    /// let err: &dyn Error = report_mut.as_dyn_error();
-    /// assert!(err.to_string().contains("file missing"));
-    /// ```
-    ///
-    /// [`Display`]: core::fmt::Display
-    /// [`Debug`]: core::fmt::Debug
-    /// [`Error::source`]: core::error::Error::source
+    /// Like [`Report::as_dyn_error`](crate::Report::as_dyn_error), but the
+    /// trait object is not `Send + Sync`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn as_dyn_error(&self) -> &(dyn core::error::Error + 'a) {
         ErrorNoSourceWrapper::new(self)
     }
