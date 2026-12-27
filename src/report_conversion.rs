@@ -3,8 +3,8 @@ use crate::{
     prelude::Report,
 };
 
-/// Defines how a [`Report`] with the context `C` becomes a report with your own
-/// error type.
+/// A conversion from a [`Report`] with the context `C` to a report with the
+/// context `Self`.
 ///
 /// Implement this for your error type, and then use
 /// [`ResultExt::context_to`](crate::result_ext::ResultExt::context_to) or
@@ -13,13 +13,14 @@ use crate::{
 /// [`context`](crate::Report::context) or
 /// [`context_transform`](crate::Report::context_transform) directly.
 ///
-/// Those two methods are also what you normally use inside of the impl:
+/// The impl normally calls one of the same two methods:
 ///
 /// - [`context`](crate::Report::context) keeps the original error as a child of
 ///   the new one.
 /// - [`context_transform`](crate::Report::context_transform) replaces the
-///   original error. Use it if your error type contains the original one, so
-///   that it is not shown twice.
+///   original error. Use it if your error type contains the original one. Its
+///   [`source`](core::error::Error::source) is not shown in the report, so its
+///   `Display` output should include the original error.
 ///
 /// See [`examples/context_methods.rs`] for a comparison of these methods, and
 /// [`examples/thiserror_interop.rs`] for how to use this trait together with
@@ -54,7 +55,6 @@ use crate::{
 ///     fn convert_report(
 ///         report: Report<ParseIntError, markers::Mutable, T>,
 ///     ) -> Report<Self, markers::Mutable, T> {
-///         // `AppError` contains the original error, so we do not need a new level
 ///         report.context_transform(AppError::InvalidNumber)
 ///     }
 /// }
@@ -71,42 +71,9 @@ use crate::{
 pub trait ReportConversion<C: ?Sized, O, T>: ObjectMarkerFor<T> {
     /// Converts the report.
     ///
-    /// You normally call this through
+    /// This is called by
     /// [`context_to`](crate::result_ext::ResultExt::context_to).
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::num::ParseIntError;
-    ///
-    /// use rootcause::{ReportConversion, prelude::*};
-    ///
-    /// #[derive(Debug)]
-    /// enum AppError {
-    ///     InvalidNumber(ParseIntError),
-    /// }
-    /// # impl std::fmt::Display for AppError {
-    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    /// #         let AppError::InvalidNumber(error) = self;
-    /// #         write!(f, "invalid number: {error}")
-    /// #     }
-    /// # }
-    /// # impl<T> ReportConversion<ParseIntError, markers::Mutable, T> for AppError
-    /// # where
-    /// #     AppError: markers::ObjectMarkerFor<T>,
-    /// # {
-    /// #     fn convert_report(
-    /// #         report: Report<ParseIntError, markers::Mutable, T>,
-    /// #     ) -> Report<Self, markers::Mutable, T> {
-    /// #         report.context_transform(AppError::InvalidNumber)
-    /// #     }
-    /// # }
-    ///
-    /// let report: Report<ParseIntError> = report!("http".parse::<u16>().unwrap_err());
-    /// // The same as `report.context_to::<AppError>()`
-    /// let report: Report<AppError> = AppError::convert_report(report);
-    /// assert!(matches!(report.current_context(), AppError::InvalidNumber(_)));
-    /// ```
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn convert_report(report: Report<C, O, T>) -> Report<Self, Mutable, T>;
 }

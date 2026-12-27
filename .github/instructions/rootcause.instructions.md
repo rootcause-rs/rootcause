@@ -21,13 +21,16 @@ The guiding principles:
 6. **State behavior positively.** Say what the code does. Drop clauses that justify what it doesn't do ("...rather than exposing it via the source chain"). Don't add `compile_fail` doctests to assert negative type contracts; positive type contracts belong in compile-time unit tests (e.g. an `assert_send_sync` helper). In conceptual docs such as the [`markers`] module, a compile-fail example is acceptable only where the failure itself is the lesson being taught.
 7. **Direct sentences, no filler.** Write "Allocates a new root node containing the context.", not "This allows you to...", "You can use this to...", or similar scaffolding.
 
+8. **Use the standard library's vocabulary.** Prefer the term a Rust developer already knows ("converts", "consumes the iterator", "returns the report unchanged") over an everyday paraphrase ("turns into", "goes through", "gives back"). Name the thing that is affected instead of writing "nothing" or "everything".
+9. **One point per sentence.** Put the condition first, then the result. Avoid adding a short negated clause at the end ("..., though nothing is changed"): give the information its own sentence, or leave it out.
+
 ## Documentation Depth by Visibility
 
 ### Public Items (`pub`)
 
 - **Required** for all public items.
 - A summary line stating the contract; further prose only where the contract has non-obvious parts (see principle 2).
-- An example that asserts concrete behavior (see [Example Standards](#example-standards)).
+- An example that asserts concrete behavior, or an opt-out (see [Example Standards](#example-standards)).
 - Panics, errors, and safety sections when applicable.
 - Cross-references to the family-level explanation and closely related items.
 - Target audience: library users.
@@ -84,7 +87,7 @@ The guiding principles:
 
 ## Example Standards
 
-Every public item carries an example, enforced in CI by the `rustdoc::missing_doc_code_examples` lint. Doctests are executable contracts: they pin down observable behavior and CI keeps them honest.
+Public items carry an example unless they have nothing of their own to show. This is enforced in CI by the `rustdoc::missing_doc_code_examples` lint. Doctests are executable contracts: they pin down observable behavior and CI keeps them honest.
 
 ### What an Example Must Show
 
@@ -108,9 +111,9 @@ let report = value.ok_or_report().unwrap_err();
 assert!(format!("{report}").contains("String"));
 ```
 
-Sibling methods each keep their own example, and the examples differ where the behavior differs (as `Option::is_some`/`is_none` do in std).
+Sibling methods have different examples, which show where the behavior differs (as `Option::is_some`/`is_none` do in std). Read the examples of neighboring items together: if two of them could be swapped, one of them has to change or go.
 
-If an item genuinely has nothing to assert (e.g. a marker unit struct), skip the example with an explicit per-item opt-out:
+If an item has nothing of its own to show, skip the example with an explicit per-item opt-out. This applies to marker unit structs, and to simple variants such as the `local_*` methods, where one sentence with a link to the main method is enough:
 
 ```rust
 #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
@@ -212,6 +215,7 @@ For each documentation update, verify:
 - [ ] Every sentence says something the signature doesn't
 - [ ] The contract is stated where applicable: cloning/allocation semantics, hook behavior, panics, safety
 - [ ] No filler phrasing ("This allows you to...") and no template stamped across sibling items
+- [ ] No two neighboring examples could be swapped
 - [ ] Method families are explained once at trait/module level; siblings link to it
 - [ ] Examples assert concrete behavior (input→output or rendered output), not bare invocation
 - [ ] Method examples are 2-5 visible lines with `# ` hidden setup; rich scenarios live at type/module level

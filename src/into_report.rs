@@ -2,20 +2,20 @@ use crate::{markers, prelude::Report, report_collection::ReportCollection};
 
 /// Types that can be converted into a [`Report`].
 ///
-/// This is the bound used by [`ResultExt`](crate::result_ext::ResultExt), so it
-/// decides which errors its methods work on. To create a report yourself, use
-/// [`report!`](crate::report!) instead.
+/// This is the bound used by most methods of
+/// [`ResultExt`](crate::result_ext::ResultExt). The `context` methods use
+/// [`IntoReportCollection`] instead. To create a report yourself, use
+/// [`report!`](crate::report!).
 ///
 /// It is implemented for:
 ///
-/// - All types that implement [`Error`](core::error::Error). This creates a new
-///   report, which runs the [report creation
+/// - All `'static` types that implement [`Error`](core::error::Error). To
+///   convert to a [`SendSync`](markers::SendSync) report, they must also be
+///   `Send + Sync`. This creates a new report, which runs the [report creation
 ///   hooks](crate::hooks::report_creation) and records the location of the
 ///   caller.
-/// - [`Report`]. The report is returned as it is, except that a
-///   [`SendSync`](markers::SendSync) report can become a
-///   [`Local`](markers::Local) one. There is no conversion in the other
-///   direction.
+/// - [`Report`]. This returns the report unchanged, or converts a
+///   [`SendSync`](markers::SendSync) report to a [`Local`](markers::Local) one.
 ///
 /// # Examples
 ///
@@ -26,7 +26,7 @@ use crate::{markers, prelude::Report, report_collection::ReportCollection};
 ///
 /// use rootcause::{IntoReport, prelude::*};
 ///
-/// fn log_error<E>(error: E) -> String
+/// fn error_message<E>(error: E) -> String
 /// where
 ///     E: IntoReport<markers::SendSync>,
 /// {
@@ -35,8 +35,8 @@ use crate::{markers, prelude::Report, report_collection::ReportCollection};
 /// }
 ///
 /// let error: ParseIntError = "http".parse::<u16>().unwrap_err();
-/// assert_eq!(log_error(error), "invalid digit found in string");
-/// assert_eq!(log_error(report!("Invalid port")), "Invalid port");
+/// assert_eq!(error_message(error), "invalid digit found in string");
+/// assert_eq!(error_message(report!("Invalid port")), "Invalid port");
 /// ```
 pub trait IntoReport<T> {
     /// The context type of the resulting report.
@@ -97,15 +97,13 @@ where
 
 /// Types that can be converted into a [`ReportCollection`].
 ///
-/// This is the bound used by the `context` methods on
-/// [`ResultExt`](crate::result_ext::ResultExt), so that they also work on
-/// collections. To create a collection yourself, use
+/// This is the bound used by [`context`](crate::result_ext::ResultExt::context)
+/// and its `_with` and `_custom` variants. To create a collection yourself, use
 /// [`collect_reports`](crate::prelude::IteratorExt::collect_reports) or
-/// [`ReportCollection::new`] instead.
+/// [`ReportCollection::new`].
 ///
-/// It is implemented for [`ReportCollection`] and for everything that
-/// implements [`IntoReport`]. Anything that is not already a collection becomes
-/// a collection with a single report.
+/// It is implemented for [`ReportCollection`], and for errors and reports,
+/// which are converted to a collection with a single report.
 ///
 /// # Examples
 ///
@@ -134,18 +132,7 @@ pub trait IntoReportCollection<T> {
     type Context: ?Sized + 'static;
 
     /// Converts `self` into a [`ReportCollection`].
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::num::ParseIntError;
-    ///
-    /// use rootcause::{IntoReportCollection, report_collection::ReportCollection};
-    ///
-    /// let error: ParseIntError = "http".parse::<u16>().unwrap_err();
-    /// let reports: ReportCollection<ParseIntError> = error.into_report_collection();
-    /// assert_eq!(reports.len(), 1);
-    /// ```
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     #[must_use]
     fn into_report_collection(self) -> ReportCollection<Self::Context, T>;

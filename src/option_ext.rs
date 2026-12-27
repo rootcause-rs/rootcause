@@ -1,9 +1,8 @@
-//! Turn a `None` into a [`Report`] with the [`OptionExt`] trait.
+//! Convert a `None` into a [`Report`] with the [`OptionExt`] trait.
 //!
-//! The trait is not part of the [`prelude`](crate::prelude), so you need to
-//! import it yourself. Note that `value.context("...")?` then looks the same
-//! for an `Option` and a `Result`. If you prefer to see the difference, call
-//! [`ok_or_report`](OptionExt::ok_or_report) first, or use
+//! The trait is not part of the [`prelude`](crate::prelude) and must be
+//! imported separately. To make it visible that a value is an `Option`, call
+//! [`ok_or_report`](OptionExt::ok_or_report) before `context`, or use
 //! [`Option::ok_or_else`] with [`report!`](crate::report!).
 
 use crate::{
@@ -32,24 +31,9 @@ pub struct NoneError {
 impl NoneError {
     /// Creates an error for a missing value of type `T`.
     ///
-    /// This is useful for returning the same error as [`OptionExt`] from code
-    /// that does not have an `Option`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{option_ext::NoneError, prelude::*};
-    ///
-    /// fn first_word(line: &str) -> Result<&str, Report<NoneError>> {
-    ///     if line.is_empty() {
-    ///         return Err(report!(NoneError::new::<&str>()));
-    ///     }
-    ///     Ok(line.split(' ').next().unwrap_or(line))
-    /// }
-    ///
-    /// assert_eq!(first_word("hello world").unwrap(), "hello");
-    /// assert!(first_word("").is_err());
-    /// ```
+    /// Use this to return the same error as [`OptionExt`] from code that does
+    /// not have an `Option`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn new<T: ?Sized>() -> Self {
         Self {
@@ -82,7 +66,7 @@ impl core::fmt::Display for NoneError {
 
 impl core::error::Error for NoneError {}
 
-/// Extension methods for turning a `None` into a [`Report`].
+/// Extension methods for converting a `None` into a [`Report`].
 ///
 /// All methods return the value of a `Some` unchanged. For a `None`, they
 /// create a report with a [`NoneError`], and record the location of the caller.
@@ -91,7 +75,7 @@ impl core::error::Error for NoneError {}
 /// [`ResultExt`](crate::prelude::ResultExt), where you can also read about the
 /// `_with`, `_custom` and `local_` variants. The other methods of `ResultExt`,
 /// such as [`attach`](crate::prelude::ResultExt::attach), can be used on the
-/// `Result` that you get back.
+/// returned `Result`.
 ///
 /// # Examples
 ///
@@ -104,8 +88,7 @@ impl core::error::Error for NoneError {}
 ///     let port: &str = settings
 ///         .get("port")
 ///         .copied()
-///         .context("Missing setting")
-///         .attach("name: port")?;
+///         .context("Missing setting: port")?;
 ///     Ok(port)
 /// }
 ///
@@ -115,8 +98,7 @@ impl core::error::Error for NoneError {}
 /// # let lines: Vec<&str> = output.lines().filter(|line| !line.contains(".rs:")).collect();
 /// # assert_eq!(lines, [
 /// #     "",
-/// #     " ● Missing setting",
-/// #     " ├ name: port",
+/// #     " ● Missing setting: port",
 /// #     " │",
 /// #     " ● Expected value of type &str, but found None",
 /// # ]);
@@ -125,15 +107,14 @@ impl core::error::Error for NoneError {}
 /// This prints:
 ///
 /// ```text
-///  ● Missing setting
+///  ● Missing setting: port
 ///  ├ src/main.rs:9
-///  ├ name: port
 ///  │
 ///  ● Expected value of type &str, but found None
 ///  ╰ src/main.rs:9
 /// ```
 pub trait OptionExt<V> {
-    /// Turns a `None` into a report with only a [`NoneError`].
+    /// Converts a `None` into a report with only a [`NoneError`].
     ///
     /// # Examples
     ///
@@ -152,9 +133,8 @@ pub trait OptionExt<V> {
     #[track_caller]
     fn ok_or_report(self) -> Result<V, Report<NoneError, Mutable, SendSync>>;
 
-    /// Turns a `None` into a report that describes what you were trying to do.
-    ///
-    /// The [`NoneError`] becomes a child of the new report.
+    /// Converts a `None` into a report with the given context, and adds the
+    /// [`NoneError`] as its child.
     ///
     /// # Examples
     ///
@@ -210,30 +190,7 @@ pub trait OptionExt<V> {
 
     /// Like [`context`](OptionExt::context), but uses the handler `H` to format
     /// the context.
-    ///
-    /// # Examples
-    ///
-    /// Using a context that does not implement `Display`:
-    ///
-    /// ```
-    /// # use std::collections::HashMap;
-    /// #
-    /// use rootcause::{option_ext::OptionExt, prelude::*};
-    ///
-    /// #[derive(Debug, PartialEq)]
-    /// enum Setting {
-    ///     Host,
-    ///     Port,
-    /// }
-    ///
-    /// let settings: HashMap<&str, u16> = HashMap::new();
-    /// let result: Result<&u16, Report<Setting>> = settings
-    ///     .get("port")
-    ///     .context_custom::<handlers::Debug, _>(Setting::Port);
-    ///
-    /// // The caller can check which setting is missing
-    /// assert_eq!(result.unwrap_err().current_context(), &Setting::Port);
-    /// ```
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn context_custom<H, C>(self, context: C) -> Result<V, Report<C, Mutable, SendSync>>
     where
@@ -242,30 +199,7 @@ pub trait OptionExt<V> {
 
     /// Like [`context_custom`](OptionExt::context_custom), but only creates the
     /// context if the value is missing.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use std::collections::HashMap;
-    /// #
-    /// use rootcause::{option_ext::OptionExt, prelude::*};
-    ///
-    /// #[derive(Debug)]
-    /// struct MissingSetting {
-    ///     name: String,
-    ///     available: Vec<String>,
-    /// }
-    ///
-    /// let settings: HashMap<&str, &str> = HashMap::from([("prot", "80")]);
-    /// let result: Result<&&str, Report<MissingSetting>> = settings
-    ///     .get("port")
-    ///     // The names are only collected if the setting is missing
-    ///     .context_custom_with::<handlers::Debug, _, _>(|| MissingSetting {
-    ///         name: "port".to_string(),
-    ///         available: settings.keys().map(|name| name.to_string()).collect(),
-    ///     });
-    /// assert_eq!(result.unwrap_err().current_context().available, ["prot"]);
-    /// ```
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn context_custom_with<H, C, F>(self, context: F) -> Result<V, Report<C, Mutable, SendSync>>
     where
@@ -273,11 +207,8 @@ pub trait OptionExt<V> {
         C: Send + Sync,
         H: handlers::ContextHandler<C>;
 
-    /// Turns a `None` into a report with the context `C`, using its
+    /// Converts a `None` into a report with the context `C`, using its
     /// [`ReportConversion`] impl.
-    ///
-    /// This lets you decide in one place how your own error type represents a
-    /// missing value.
     ///
     /// # Examples
     ///
@@ -322,22 +253,7 @@ pub trait OptionExt<V> {
 
     /// Like [`context`](OptionExt::context), but also works for contexts that
     /// are not `Send + Sync`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use std::rc::Rc;
-    /// #
-    /// use rootcause::{option_ext::OptionExt, prelude::*};
-    ///
-    /// // Shared with the rest of the program, and not `Send + Sync`
-    /// let file_name: Rc<str> = Rc::from("ports.txt");
-    /// let ports: Vec<u16> = vec![];
-    ///
-    /// let result: Result<&u16, Report<Rc<str>, markers::Mutable, markers::Local>> =
-    ///     ports.first().local_context(file_name);
-    /// assert_eq!(&**result.unwrap_err().current_context(), "ports.txt");
-    /// ```
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn local_context<C>(self, context: C) -> Result<V, Report<C, Mutable, Local>>
     where
@@ -345,23 +261,7 @@ pub trait OptionExt<V> {
 
     /// Like [`context_with`](OptionExt::context_with), but also works for
     /// contexts that are not `Send + Sync`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use std::rc::Rc;
-    /// #
-    /// use rootcause::{option_ext::OptionExt, prelude::*};
-    ///
-    /// // Shared with the rest of the program, and not `Send + Sync`
-    /// let file_name: Rc<str> = Rc::from("ports.txt");
-    /// let ports: Vec<u16> = vec![];
-    ///
-    /// let result: Result<&u16, Report<Rc<str>, markers::Mutable, markers::Local>> = ports
-    ///     .first()
-    ///     .local_context_with(|| Rc::clone(&file_name));
-    /// assert!(Rc::ptr_eq(result.unwrap_err().current_context(), &file_name));
-    /// ```
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn local_context_with<C, F>(self, context: F) -> Result<V, Report<C, Mutable, Local>>
     where
@@ -370,27 +270,7 @@ pub trait OptionExt<V> {
 
     /// Like [`context_custom`](OptionExt::context_custom), but also works for
     /// contexts that are not `Send + Sync`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use std::rc::Rc;
-    /// #
-    /// use rootcause::{option_ext::OptionExt, prelude::*};
-    ///
-    /// #[derive(Debug)]
-    /// struct EmptyFile {
-    ///     // Shared with the rest of the program, and not `Send + Sync`
-    ///     name: Rc<str>,
-    /// }
-    ///
-    /// let file_name: Rc<str> = Rc::from("ports.txt");
-    /// let ports: Vec<u16> = vec![];
-    /// let result: Result<&u16, Report<EmptyFile, markers::Mutable, markers::Local>> = ports
-    ///     .first()
-    ///     .local_context_custom::<handlers::Debug, _>(EmptyFile { name: file_name });
-    /// assert_eq!(&*result.unwrap_err().current_context().name, "ports.txt");
-    /// ```
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn local_context_custom<H, C>(self, context: C) -> Result<V, Report<C, Mutable, Local>>
     where
@@ -399,29 +279,7 @@ pub trait OptionExt<V> {
 
     /// Like [`context_custom_with`](OptionExt::context_custom_with), but also
     /// works for contexts that are not `Send + Sync`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use std::rc::Rc;
-    /// #
-    /// use rootcause::{option_ext::OptionExt, prelude::*};
-    ///
-    /// #[derive(Debug)]
-    /// struct EmptyFile {
-    ///     // Shared with the rest of the program, and not `Send + Sync`
-    ///     name: Rc<str>,
-    /// }
-    ///
-    /// let file_name: Rc<str> = Rc::from("ports.txt");
-    /// let ports: Vec<u16> = vec![];
-    /// let result: Result<&u16, Report<EmptyFile, markers::Mutable, markers::Local>> = ports
-    ///     .first()
-    ///     .local_context_custom_with::<handlers::Debug, _, _>(|| EmptyFile {
-    ///         name: Rc::clone(&file_name),
-    ///     });
-    /// assert_eq!(&*result.unwrap_err().current_context().name, "ports.txt");
-    /// ```
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn local_context_custom_with<H, C, F>(self, context: F) -> Result<V, Report<C, Mutable, Local>>
     where
@@ -431,47 +289,7 @@ pub trait OptionExt<V> {
 
     /// Like [`context_to`](OptionExt::context_to), but also works for contexts
     /// that are not `Send + Sync`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use std::rc::Rc;
-    /// #
-    /// use rootcause::{
-    ///     ReportConversion,
-    ///     option_ext::{NoneError, OptionExt},
-    ///     prelude::*,
-    /// };
-    ///
-    /// #[derive(Debug)]
-    /// struct MissingValue {
-    ///     // `Rc` is not `Send + Sync`
-    ///     message: Rc<str>,
-    /// }
-    /// # impl std::fmt::Display for MissingValue {
-    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    /// #         write!(f, "{}", self.message)
-    /// #     }
-    /// # }
-    ///
-    /// // Only implemented for `Local` reports
-    /// impl<O> ReportConversion<NoneError, O, markers::Local> for MissingValue {
-    ///     fn convert_report(
-    ///         report: Report<NoneError, O, markers::Local>,
-    ///     ) -> Report<Self, markers::Mutable, markers::Local> {
-    ///         let message: Rc<str> = Rc::from(report.current_context().to_string());
-    ///         report.context(MissingValue { message })
-    ///     }
-    /// }
-    ///
-    /// let ports: Vec<u16> = vec![];
-    /// let result: Result<u16, Report<MissingValue, markers::Mutable, markers::Local>> =
-    ///     ports.first().copied().local_context_to();
-    /// assert_eq!(
-    ///     &*result.unwrap_err().current_context().message,
-    ///     "Expected value of type u16, but found None"
-    /// );
-    /// ```
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn local_context_to<C>(self) -> Result<V, Report<C, Mutable, Local>>
     where

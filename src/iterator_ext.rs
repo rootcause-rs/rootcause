@@ -3,18 +3,16 @@ use core::{iter::FusedIterator, mem};
 
 use crate::{IntoReport, report_collection::ReportCollection};
 
-/// Extension methods for collecting all errors of an iterator, and not only the
-/// first one.
+/// Extension methods for collecting an iterator of `Result`s, including all of
+/// its errors.
 ///
-/// [`Iterator::collect`] can also turn an iterator of `Result`s into a single
-/// `Result`, but it stops at the first error. The methods here always go
-/// through the whole iterator, and return a [`ReportCollection`] if there are
-/// any errors. Use them when it is useful to see everything that is wrong at
-/// once, for example when validating input.
+/// [`Iterator::collect`] stops at the first error. These methods continue after
+/// an error, and return a [`ReportCollection`] with all of the errors. This is
+/// useful for validating input.
 ///
 /// Errors that are not already reports are converted, which records the
-/// location of the caller. As soon as there is an error, the successful values
-/// are dropped.
+/// location of the caller. If there is an error, the successful values are
+/// dropped.
 ///
 /// # Examples
 ///
@@ -56,8 +54,11 @@ use crate::{IntoReport, report_collection::ReportCollection};
 ///     ╰ input: "-1"
 /// ```
 pub trait IteratorExt<A, E>: Sized + Iterator<Item = Result<A, E>> {
-    /// Collects the values into any container, or all errors into a
+    /// Collects the `Ok` values into a `Container`, or all errors into a
     /// [`ReportCollection`].
+    ///
+    /// If the container itself stops early, such as `Option<Vec<_>>`, later
+    /// errors are not included.
     ///
     /// # Examples
     ///
@@ -66,12 +67,12 @@ pub trait IteratorExt<A, E>: Sized + Iterator<Item = Result<A, E>> {
     ///
     /// use rootcause::{prelude::*, report_collection::ReportCollection};
     ///
-    /// fn parse_ports(line: &str) -> Result<BTreeSet<u16>, ReportCollection<ParseIntError>> {
+    /// fn parse_ids(line: &str) -> Result<BTreeSet<u32>, ReportCollection<ParseIntError>> {
     ///     line.split(' ').map(|word| word.parse()).collect_reports()
     /// }
     ///
-    /// assert_eq!(parse_ports("443 80 443").unwrap(), BTreeSet::from([80, 443]));
-    /// assert_eq!(parse_ports("80 http -1").unwrap_err().len(), 2);
+    /// assert_eq!(parse_ids("7 3 7").unwrap(), BTreeSet::from([3, 7]));
+    /// assert_eq!(parse_ids("7 x -1").unwrap_err().len(), 2);
     /// ```
     #[track_caller]
     fn collect_reports<Container, ThreadSafety>(
@@ -82,9 +83,8 @@ pub trait IteratorExt<A, E>: Sized + Iterator<Item = Result<A, E>> {
         E: IntoReport<ThreadSafety>;
 
     /// Like [`collect_reports`](IteratorExt::collect_reports), but always
-    /// collects into a [`Vec`].
-    ///
-    /// This means that you do not have to write the type of the container.
+    /// collects into a [`Vec`], so the container type does not need to be
+    /// annotated.
     ///
     /// # Examples
     ///
