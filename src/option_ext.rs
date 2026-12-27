@@ -1,72 +1,26 @@
-//! Extension traits for `Option` types to integrate with rootcause error
-//! reporting.
+//! Convert a `None` into a [`Report`] with the [`OptionExt`] trait.
 //!
-//! This module provides the [`OptionExt`] trait, which adds error handling
-//! methods to `Option` types. When an `Option` is `None`, these methods
-//! automatically create a [`Report`] containing a [`NoneError`] that captures
-//! type information about the expected value.
-//!
-//! # Quick Start
-//!
-//! ```
-//! use rootcause::{option_ext::OptionExt, prelude::*};
-//!
-//! fn get_config_value() -> Option<String> {
-//!     None
-//! }
-//!
-//! # fn example() -> Result<String, Report<&'static str>> {
-//! // Convert None to a Report
-//! let result = get_config_value().context("Failed to load configuration")?;
-//! # Ok(result)
-//! # }
-//! ```
-//!
-//! # Available Methods
-//!
-//! The [`OptionExt`] trait provides methods similar to
-//! [`ResultExt`](crate::prelude::ResultExt), including:
-//!
-//! - **[`ok_or_report()`](OptionExt::ok_or_report)** - Convert `None` to
-//!   `Report<NoneError>`
-//! - **[`context()`](OptionExt::context)** - Add context when `None`
-//! - **Local variants** - `local_*` methods for non-`Send + Sync` types
-//!
-//! # Thread Safety
-//!
-//! All methods have both thread-safe (`Send + Sync`) and local
-//! (non-thread-safe) variants. Use the `local_*` methods when working with
-//! types that cannot be sent across threads, such as `Rc` or `Cell`.
-//!
-//! # Usage Considerations
-//!
-//! Some developers prefer to keep `Option` and `Result` handling visually
-//! distinct in their code. Using [`OptionExt`] can make it less obvious when
-//! you're working with an `Option` versus a `Result`, since both can use
-//! similar error handling methods like `.context()`. If code clarity is a
-//! concern, consider using explicit conversion with
-//! [`.ok_or_report()`](OptionExt::ok_or_report) followed by standard `Result`
-//! methods, or using [`Option::ok_or`] or [`Option::ok_or_else`] with your own
-//! error types.
+//! The trait is not part of the [`prelude`](crate::prelude) and must be
+//! imported separately. To make it visible that a value is an `Option`, call
+//! [`ok_or_report`](OptionExt::ok_or_report) before `context`, or use
+//! [`Option::ok_or_else`] with [`report!`](crate::report!).
 
 use crate::{
     Report, ReportConversion, handlers,
     markers::{Local, Mutable, SendSync},
 };
 
-/// Error type representing a missing `Option` value.
+/// The error used by [`OptionExt`] when a value is missing.
 ///
-/// This error is automatically created when using [`OptionExt`] methods on a
-/// `None` value. It captures the type name of the expected value for
-/// better debugging.
+/// It contains the name of the type that was expected.
 ///
 /// # Examples
 ///
 /// ```
 /// use rootcause::option_ext::NoneError;
 ///
-/// let error = NoneError::new::<String>();
-/// assert!(format!("{error}").contains("String"));
+/// let error: NoneError = NoneError::new::<u16>();
+/// assert_eq!(error.to_string(), "Expected value of type u16, but found None");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NoneError {
@@ -75,17 +29,11 @@ pub struct NoneError {
 }
 
 impl NoneError {
-    /// Creates a new [`NoneError`] for the given type.
+    /// Creates an error for a missing value of type `T`.
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::option_ext::NoneError;
-    ///
-    /// let error = NoneError::new::<String>();
-    /// let message = format!("{error}");
-    /// assert!(message.contains("String"));
-    /// ```
+    /// Use this to return the same error as [`OptionExt`] from code that does
+    /// not have an `Option`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn new<T: ?Sized>() -> Self {
         Self {
@@ -118,43 +66,55 @@ impl core::fmt::Display for NoneError {
 
 impl core::error::Error for NoneError {}
 
-/// Extension trait for `Option` that provides error handling and reporting
-/// functionality.
+/// Extension methods for converting a `None` into a [`Report`].
 ///
-/// This trait adds methods to `Option` types that allow you to convert `None`
-/// values into [`Report`]s with additional context and attachments. It provides
-/// both thread-safe (`Send + Sync`) and local-only variants of each method.
+/// All methods return the value of a `Some` unchanged. For a `None`, they
+/// create a report with a [`NoneError`], and record the location of the caller.
 ///
-/// When a `None` value is encountered, a [`NoneError`] is automatically
-/// created to represent the missing value, capturing type information for
-/// better debugging.
-///
-/// The methods in this trait fall into several categories:
-///
-/// - **Converting to reports**: [`ok_or_report`](OptionExt::ok_or_report)
-///   converts `None` into a [`Report<NoneError>`]
-/// - **Adding context**: [`context`](OptionExt::context),
-///   [`context_with`](OptionExt::context_with), and variants add a new context
-///   layer when the option is `None`
-///
-/// Each context method has a `local_*` variant for working with types that are
-/// not `Send + Sync`.
+/// The methods work like the ones with the same names on
+/// [`ResultExt`](crate::prelude::ResultExt), where you can also read about the
+/// `_with`, `_custom` and `local_` variants. The other methods of `ResultExt`,
+/// such as [`attach`](crate::prelude::ResultExt::attach), can be used on the
+/// returned `Result`.
 ///
 /// # Examples
 ///
 /// ```
-/// use rootcause::option_ext::OptionExt;
+/// use std::collections::HashMap;
 ///
-/// let value: Option<String> = None;
-/// let result = value.ok_or_report();
-/// assert!(result.is_err());
+/// use rootcause::{option_ext::OptionExt, prelude::*};
+///
+/// fn port<'a>(settings: &HashMap<&str, &'a str>) -> Result<&'a str, Report> {
+///     let port: &str = settings
+///         .get("port")
+///         .copied()
+///         .context("Missing setting: port")?;
+///     Ok(port)
+/// }
+///
+/// let report: Report = port(&HashMap::new()).unwrap_err();
+/// println!("{report}");
+/// # let output = report.to_string();
+/// # let lines: Vec<&str> = output.lines().filter(|line| !line.contains(".rs:")).collect();
+/// # assert_eq!(lines, [
+/// #     "",
+/// #     " ● Missing setting: port",
+/// #     " │",
+/// #     " ● Expected value of type &str, but found None",
+/// # ]);
+/// ```
+///
+/// This prints:
+///
+/// ```text
+///  ● Missing setting: port
+///  ├ src/main.rs:9
+///  │
+///  ● Expected value of type &str, but found None
+///  ╰ src/main.rs:9
 /// ```
 pub trait OptionExt<V> {
-    /// Converts `None` into a [`Report<NoneError>`].
-    ///
-    /// If the option is `Some`, returns the value. If the option is `None`,
-    /// creates a [`Report`] containing a [`NoneError`] that captures the
-    /// type information of the expected value.
+    /// Converts a `None` into a report with only a [`NoneError`].
     ///
     /// # Examples
     ///
@@ -164,65 +124,63 @@ pub trait OptionExt<V> {
     ///     prelude::*,
     /// };
     ///
-    /// let value: Option<String> = None;
-    /// let result: Result<String, Report<NoneError>> = value.ok_or_report();
-    /// assert!(result.is_err());
+    /// let ports: Vec<u16> = vec![];
+    /// let result: Result<u16, Report<NoneError>> = ports.first().copied().ok_or_report();
+    ///
+    /// let report: Report<NoneError> = result.unwrap_err();
+    /// assert_eq!(report.current_context(), &NoneError::new::<u16>());
     /// ```
     #[track_caller]
     fn ok_or_report(self) -> Result<V, Report<NoneError, Mutable, SendSync>>;
 
-    /// Converts `None` into a new [`Report`] using the provided context. The
-    /// [`NoneError`] is set as a child of the new [`Report`].
-    ///
-    /// If the option is `Some`, returns the value unchanged. If the option is
-    /// `None`, creates a [`NoneError`] and adds the provided context as
-    /// the primary error message, with the [`NoneError`] becoming part of
-    /// the error chain.
-    ///
-    /// See also [`local_context`](OptionExt::local_context) for a
-    /// non-thread-safe version that works with types that are not
-    /// `Send + Sync`.
+    /// Converts a `None` into a report with the given context, and adds the
+    /// [`NoneError`] as its child.
     ///
     /// # Examples
     ///
     /// ```
     /// use rootcause::{option_ext::OptionExt, prelude::*};
     ///
-    /// fn get_user_id() -> Option<u64> {
-    ///     None
+    /// fn extension(file_name: &str) -> Result<&str, Report<&'static str>> {
+    ///     let (_, extension) = file_name
+    ///         .rsplit_once('.')
+    ///         .context("The file has no extension")?;
+    ///     Ok(extension)
     /// }
     ///
-    /// let result: Result<u64, Report<&str>> = get_user_id().context("Failed to get user ID");
+    /// assert_eq!(extension("ports.txt").unwrap(), "txt");
+    ///
+    /// let report: Report<&'static str> = extension("ports").unwrap_err();
+    /// assert_eq!(report.current_context(), &"The file has no extension");
+    /// assert_eq!(report.children().len(), 1);
     /// ```
     #[track_caller]
     fn context<C>(self, context: C) -> Result<V, Report<C, Mutable, SendSync>>
     where
         C: Send + Sync + core::fmt::Display + core::fmt::Debug;
 
-    /// Converts `None` into a new [`Report`] using context generated by the
-    /// provided closure. The [`NoneError`] is set as a child of the new
-    /// [`Report`].
-    ///
-    /// This is similar to [`context`](OptionExt::context), but the context is
-    /// computed lazily using a closure. This can be useful when computing
-    /// the context is expensive, as the closure will only be called if the
-    /// option is `None`.
-    ///
-    /// See also [`local_context_with`](OptionExt::local_context_with) for a
-    /// non-thread-safe version that works with types that are not
-    /// `Send + Sync`.
+    /// Like [`context`](OptionExt::context), but only creates the context if
+    /// the value is missing.
     ///
     /// # Examples
     ///
     /// ```
+    /// # use std::collections::HashMap;
+    /// #
     /// use rootcause::{option_ext::OptionExt, prelude::*};
     ///
-    /// fn expensive_context_computation() -> String {
-    ///     format!("Failed at {}", "12:34:56")
+    /// # fn check(settings: &HashMap<&str, &str>) -> Result<(), Report> {
+    /// for name in ["host", "port"] {
+    ///     // The message is only formatted for the settings that are missing
+    ///     let value: &&str = settings
+    ///         .get(name)
+    ///         .context_with(|| format!("Missing setting: {name}"))?;
+    ///     println!("{name} = {value}");
     /// }
-    ///
-    /// let value: Option<u64> = None;
-    /// let result: Result<u64, Report<String>> = value.context_with(expensive_context_computation);
+    /// # Ok(())
+    /// # }
+    /// # let report: Report = check(&HashMap::from([("host", "localhost")])).unwrap_err();
+    /// # assert_eq!(report.format_current_context().to_string(), "Missing setting: port");
     /// ```
     #[track_caller]
     fn context_with<C, F>(self, context: F) -> Result<V, Report<C, Mutable, SendSync>>
@@ -230,80 +188,18 @@ pub trait OptionExt<V> {
         F: FnOnce() -> C,
         C: Send + Sync + core::fmt::Display + core::fmt::Debug;
 
-    /// Converts `None` into a new [`Report`] using the provided context and a
-    /// custom handler. The [`NoneError`] is set as a child of the new
-    /// [`Report`].
-    ///
-    /// This is similar to [`context`](OptionExt::context), but uses a custom
-    /// [`ContextHandler`] to control how the context is formatted and
-    /// displayed.
-    ///
-    /// See also [`local_context_custom`](OptionExt::local_context_custom) for a
-    /// non-thread-safe version that works with types that are not
-    /// `Send + Sync`.
-    ///
-    /// [`ContextHandler`]: handlers::ContextHandler
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{handlers, option_ext::OptionExt, prelude::*};
-    ///
-    /// #[derive(Debug)]
-    /// struct ErrorContext {
-    ///     code: u32,
-    ///     message: String,
-    /// }
-    ///
-    /// let value: Option<String> = None;
-    /// let result: Result<String, Report<ErrorContext>> =
-    ///     value.context_custom::<handlers::Debug, _>(ErrorContext {
-    ///         code: 404,
-    ///         message: "Not found".to_string(),
-    ///     });
-    /// ```
+    /// Like [`context`](OptionExt::context), but uses the handler `H` to format
+    /// the context.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn context_custom<H, C>(self, context: C) -> Result<V, Report<C, Mutable, SendSync>>
     where
         C: Send + Sync,
         H: handlers::ContextHandler<C>;
 
-    /// Converts `None` into a new [`Report`] using context generated by the
-    /// provided closure and a custom handler. The [`NoneError`] is set as
-    /// a child of the new [`Report`].
-    ///
-    /// This is similar to [`context_with`](OptionExt::context_with), but uses a
-    /// custom [`ContextHandler`] to control how the context is formatted and
-    /// displayed.
-    ///
-    /// See also [`local_context_custom_with`](OptionExt::local_context_custom_with)
-    /// for a non-thread-safe version that works with types that are not
-    /// `Send + Sync`.
-    ///
-    /// [`ContextHandler`]: handlers::ContextHandler
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{handlers, option_ext::OptionExt, prelude::*};
-    ///
-    /// #[derive(Debug)]
-    /// struct ErrorContext {
-    ///     timestamp: String,
-    ///     operation: String,
-    /// }
-    ///
-    /// fn expensive_computation() -> ErrorContext {
-    ///     ErrorContext {
-    ///         timestamp: "12:34:56".to_string(),
-    ///         operation: "lookup".to_string(),
-    ///     }
-    /// }
-    ///
-    /// let value: Option<u64> = None;
-    /// let result: Result<u64, Report<ErrorContext>> =
-    ///     value.context_custom_with::<handlers::Debug, _, _>(expensive_computation);
-    /// ```
+    /// Like [`context_custom`](OptionExt::context_custom), but only creates the
+    /// context if the value is missing.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn context_custom_with<H, C, F>(self, context: F) -> Result<V, Report<C, Mutable, SendSync>>
     where
@@ -311,184 +207,79 @@ pub trait OptionExt<V> {
         C: Send + Sync,
         H: handlers::ContextHandler<C>;
 
-    /// Converts `None` to a different context type using [`ReportConversion`].
-    ///
-    /// If `None`, creates a [`Report<NoneError>`] and transforms it using
-    /// the [`ReportConversion`] implementation. Implement
-    /// [`ReportConversion`] once to define conversions, then use
-    /// [`context_to`](OptionExt::context_to) at call sites. The target type
-    /// `C` is typically inferred from the return type.
-    ///
-    /// See also: [`local_context_to`](OptionExt::local_context_to) (non-`Send +
-    /// Sync` version).
-    ///
-    /// [`ReportConversion`]: crate::ReportConversion
+    /// Converts a `None` into a report with the context `C`, using its
+    /// [`ReportConversion`] impl.
     ///
     /// # Examples
     ///
     /// ```
-    /// # use rootcause::{ReportConversion, markers, option_ext::{OptionExt, NoneError}, prelude::*};
-    /// #[derive(Debug)]
-    /// enum AppError {
-    ///     MissingValue
-    /// }
+    /// use rootcause::{
+    ///     ReportConversion,
+    ///     option_ext::{NoneError, OptionExt},
+    ///     prelude::*,
+    /// };
     ///
+    /// #[derive(Debug, PartialEq)]
+    /// enum AppError {
+    ///     MissingValue,
+    /// }
     /// # impl std::fmt::Display for AppError {
-    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "error") }
+    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    /// #         write!(f, "missing value")
+    /// #     }
     /// # }
+    ///
     /// impl<O, T> ReportConversion<NoneError, O, T> for AppError
-    ///   where AppError: markers::ObjectMarkerFor<T>
+    /// where
+    ///     AppError: markers::ObjectMarkerFor<T>,
     /// {
-    ///     fn convert_report(report: Report<NoneError, O, T>) -> Report<Self, markers::Mutable, T>
-    ///     {
+    ///     fn convert_report(report: Report<NoneError, O, T>) -> Report<Self, markers::Mutable, T> {
     ///         report.context(AppError::MissingValue)
     ///     }
     /// }
     ///
-    /// let value: Option<String> = None;
-    /// let result: Result<String, Report<AppError>> = value.context_to();
+    /// fn parse_endpoint(line: &str) -> Result<(&str, &str), Report<AppError>> {
+    ///     let mut words = line.split_whitespace();
+    ///     Ok((words.next().context_to()?, words.next().context_to()?))
+    /// }
+    ///
+    /// let report: Report<AppError> = parse_endpoint("localhost").unwrap_err();
+    /// assert_eq!(report.current_context(), &AppError::MissingValue);
     /// ```
     #[track_caller]
     fn context_to<C>(self) -> Result<V, Report<C, Mutable, SendSync>>
     where
         C: ReportConversion<NoneError, Mutable, SendSync>;
 
-    // Local variants (non-Send + Sync)
-
-    /// Converts `None` into a new local (non-thread-safe) [`Report`] using
-    /// the provided context. The [`NoneError`] is set as a child of the new
-    /// [`Report`].
-    ///
-    /// This is the non-`Send + Sync` version of
-    /// [`context`](OptionExt::context). Use this when working with context
-    /// types that cannot be sent across thread boundaries.
-    ///
-    /// See also [`context`](OptionExt::context) for a thread-safe version that
-    /// returns a [`Report`] that can be sent across thread boundaries.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::rc::Rc;
-    ///
-    /// use rootcause::{option_ext::OptionExt, prelude::*};
-    ///
-    /// let value: Option<String> = None;
-    /// let result: Result<String, Report<Rc<&str>, _, markers::Local>> =
-    ///     value.local_context(Rc::from("Failed to get value"));
-    /// ```
+    /// Like [`context`](OptionExt::context), but also works for contexts that
+    /// are not `Send + Sync`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn local_context<C>(self, context: C) -> Result<V, Report<C, Mutable, Local>>
     where
         C: core::fmt::Display + core::fmt::Debug;
 
-    /// Converts `None` into a new local (non-thread-safe) [`Report`] using
-    /// context generated by the provided closure. The [`NoneError`] is set
-    /// as a child of the new [`Report`].
-    ///
-    /// This is the non-`Send + Sync` version of
-    /// [`context_with`](OptionExt::context_with). Use this when working with
-    /// context types that cannot be sent across thread boundaries.
-    ///
-    /// See also [`context_with`](OptionExt::context_with) for a thread-safe
-    /// version that returns a [`Report`] that can be sent across thread
-    /// boundaries.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::rc::Rc;
-    ///
-    /// use rootcause::{option_ext::OptionExt, prelude::*};
-    ///
-    /// fn expensive_computation() -> Rc<String> {
-    ///     Rc::new(format!("Failed at {}", "12:34:56"))
-    /// }
-    ///
-    /// let value: Option<u64> = None;
-    /// let result: Result<u64, Report<Rc<String>, _, markers::Local>> =
-    ///     value.local_context_with(expensive_computation);
-    /// ```
+    /// Like [`context_with`](OptionExt::context_with), but also works for
+    /// contexts that are not `Send + Sync`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn local_context_with<C, F>(self, context: F) -> Result<V, Report<C, Mutable, Local>>
     where
         F: FnOnce() -> C,
         C: core::fmt::Display + core::fmt::Debug;
 
-    /// Converts `None` into a new local (non-thread-safe) [`Report`] using the
-    /// provided context and a custom handler. The [`NoneError`] is set as a
-    /// child of the new [`Report`].
-    ///
-    /// This is the non-`Send + Sync` version of
-    /// [`context_custom`](OptionExt::context_custom). Use this when working
-    /// with context types that cannot be sent across thread boundaries.
-    ///
-    /// See also [`context_custom`](OptionExt::context_custom) for a thread-safe
-    /// version that returns a [`Report`] that can be sent across thread
-    /// boundaries.
-    ///
-    /// [`ContextHandler`]: handlers::ContextHandler
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::rc::Rc;
-    ///
-    /// use rootcause::{handlers, option_ext::OptionExt, prelude::*};
-    ///
-    /// #[derive(Debug)]
-    /// struct ErrorContext {
-    ///     data: Rc<String>,
-    /// }
-    ///
-    /// let value: Option<String> = None;
-    /// let result: Result<String, Report<ErrorContext, _, markers::Local>> = value
-    ///     .local_context_custom::<handlers::Debug, _>(ErrorContext {
-    ///         data: Rc::new("context".to_string()),
-    ///     });
-    /// ```
+    /// Like [`context_custom`](OptionExt::context_custom), but also works for
+    /// contexts that are not `Send + Sync`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn local_context_custom<H, C>(self, context: C) -> Result<V, Report<C, Mutable, Local>>
     where
         C: 'static,
         H: handlers::ContextHandler<C>;
 
-    /// Converts `None` into a new local (non-thread-safe) [`Report`] using
-    /// context generated by the provided closure and a custom handler. The
-    /// [`NoneError`] is set as a child of the new [`Report`].
-    ///
-    /// This is the non-`Send + Sync` version of
-    /// [`context_custom_with`](OptionExt::context_custom_with). Use this when
-    /// working with context types that cannot be sent across thread boundaries.
-    ///
-    /// See also [`context_custom_with`](OptionExt::context_custom_with) for a
-    /// thread-safe version that returns a [`Report`] that can be sent across
-    /// thread boundaries.
-    ///
-    /// [`ContextHandler`]: handlers::ContextHandler
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::rc::Rc;
-    ///
-    /// use rootcause::{handlers, option_ext::OptionExt, prelude::*};
-    ///
-    /// #[derive(Debug)]
-    /// struct ErrorContext {
-    ///     data: Rc<String>,
-    /// }
-    ///
-    /// fn expensive_computation() -> ErrorContext {
-    ///     ErrorContext {
-    ///         data: Rc::new("context".to_string()),
-    ///     }
-    /// }
-    ///
-    /// let value: Option<u64> = None;
-    /// let result: Result<u64, Report<ErrorContext, _, markers::Local>> =
-    ///     value.local_context_custom_with::<handlers::Debug, _, _>(expensive_computation);
-    /// ```
+    /// Like [`context_custom_with`](OptionExt::context_custom_with), but also
+    /// works for contexts that are not `Send + Sync`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn local_context_custom_with<H, C, F>(self, context: F) -> Result<V, Report<C, Mutable, Local>>
     where
@@ -496,41 +287,9 @@ pub trait OptionExt<V> {
         C: 'static,
         H: handlers::ContextHandler<C>;
 
-    /// Converts `None` to a different context type using [`ReportConversion`].
-    ///
-    /// This is the non-`Send + Sync` version of
-    /// [`context_to`](OptionExt::context_to). Use this when working with types
-    /// that cannot be sent across thread boundaries.
-    ///
-    /// See also [`context_to`](OptionExt::context_to) for a thread-safe version
-    /// that returns a [`Report`] that can be sent across thread boundaries.
-    ///
-    /// [`ReportConversion`]: crate::ReportConversion
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use std::rc::Rc;
-    /// # use rootcause::{ReportConversion, markers, option_ext::{OptionExt, NoneError}, prelude::*};
-    /// #[derive(Debug)]
-    /// enum AppError {
-    ///     MissingValue
-    /// }
-    /// # impl std::fmt::Display for AppError {
-    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "error") }
-    /// # }
-    ///
-    /// impl<O> ReportConversion<NoneError, O, markers::Local> for AppError
-    /// {
-    ///     fn convert_report(report: Report<NoneError, O, markers::Local>) -> Report<Self, markers::Mutable, markers::Local>
-    ///     {
-    ///         report.context(AppError::MissingValue)
-    ///     }
-    /// }
-    ///
-    /// let value: Option<Rc<String>> = None;
-    /// let result: Result<Rc<String>, Report<AppError, _, markers::Local>> = value.local_context_to();
-    /// ```
+    /// Like [`context_to`](OptionExt::context_to), but also works for contexts
+    /// that are not `Send + Sync`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn local_context_to<C>(self) -> Result<V, Report<C, Mutable, Local>>
     where

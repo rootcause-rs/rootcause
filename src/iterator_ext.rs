@@ -3,104 +3,76 @@ use core::{iter::FusedIterator, mem};
 
 use crate::{IntoReport, report_collection::ReportCollection};
 
-/// Extension methods for iterators over `Result` types to collect errors.
+/// Extension methods for collecting an iterator of `Result`s, including all of
+/// its errors.
 ///
-/// This trait provides methods to collect successful values while accumulating
-/// all errors into a [`ReportCollection`], rather than stopping at the first
-/// error like [`Iterator::collect`] does.
+/// [`Iterator::collect`] stops at the first error. These methods continue after
+/// an error, and return a [`ReportCollection`] with all of the errors. This is
+/// useful for validating input.
 ///
-/// # When to Use
+/// Errors that are not already reports are converted, which records the
+/// location of the caller. If there is an error, the successful values are
+/// dropped.
 ///
-/// Use these methods when you want to:
-/// - Process all items in an iterator, even if some fail
-/// - Collect all errors that occurred, not just the first one
-/// - Validate multiple items and report all validation failures at once
-///
-/// # Comparison to Standard Collect
-///
-/// The standard library's [`Iterator::collect`] stops at the first error, while
-/// these methods continue processing and collect all errors:
+/// # Examples
 ///
 /// ```
-/// use rootcause::{prelude::*, report_collection::ReportCollection};
+/// use rootcause::prelude::*;
 ///
-/// let inputs = vec!["1", "2", "invalid", "4", "bad"];
+/// fn parse_ports(line: &str) -> Result<Vec<u16>, Report> {
+///     let ports: Vec<u16> = line
+///         .split(' ')
+///         .map(|word| {
+///             word.parse::<u16>()
+///                 .attach_with(|| format!("input: {word:?}"))
+///         })
+///         .collect_reports()
+///         .context("Invalid ports")?;
+///     Ok(ports)
+/// }
 ///
-/// // Standard collect stops at first error
-/// let standard: Result<Vec<u8>, _> = inputs.iter().map(|s| s.parse::<u8>()).collect();
-/// assert!(standard.is_err()); // Stopped at "invalid", never saw "bad"
+/// let report: Report = parse_ports("80 http 443 -1").unwrap_err();
+/// println!("{report}");
+/// # let output = report.to_string();
+/// # assert_eq!(report.children().len(), 2);
+/// # assert!(output.contains("input: \"http\""));
+/// # assert!(output.contains("input: \"-1\""));
+/// ```
 ///
-/// // collect_reports_vec processes ALL items and collects ALL errors
-/// let result: Result<Vec<u8>, ReportCollection<std::num::ParseIntError>> = inputs
-///     .into_iter()
-///     .map(|s| s.parse::<u8>())
-///     .collect_reports_vec();
+/// This prints both errors:
 ///
-/// assert!(result.is_err());
-/// let all_errors = result.unwrap_err();
-/// assert_eq!(all_errors.len(), 2); // Both "invalid" and "bad" collected
+/// ```text
+///  ● Invalid ports
+///  ├ src/main.rs:11
+///  │
+///  ├─ ● invalid digit found in string
+///  │  ├ src/main.rs:8
+///  │  ╰ input: "http"
+///  │
+///  ╰─ ● invalid digit found in string
+///     ├ src/main.rs:8
+///     ╰ input: "-1"
 /// ```
 pub trait IteratorExt<A, E>: Sized + Iterator<Item = Result<A, E>> {
-    /// Collects successful values into a container, or all errors into a
+    /// Collects the `Ok` values into a `Container`, or all errors into a
     /// [`ReportCollection`].
     ///
-    /// This method processes the entire iterator, collecting all `Ok` values
-    /// into the specified container type. If any `Err` values are
-    /// encountered, iteration continues to collect **all** errors before
-    /// returning them in a [`ReportCollection`].
-    ///
-    /// This is different from using [`Iterator::collect`] on `Result`s, which
-    /// stops at the first error.
-    ///
-    /// # Type Parameters
-    ///
-    /// - `Container`: The collection type for successful values (e.g., `Vec`,
-    ///   `HashSet`)
-    /// - `ThreadSafety`: The thread-safety marker for the error collection
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(Container)`: If all items were successful
-    /// - `Err(ReportCollection)`: If any errors occurred, containing all of
-    ///   them
+    /// If the container itself stops early, such as `Option<Vec<_>>`, later
+    /// errors are not included.
     ///
     /// # Examples
     ///
-    /// ## Collecting into Different Container Types
-    ///
     /// ```
-    /// use std::collections::BTreeSet;
+    /// use std::{collections::BTreeSet, num::ParseIntError};
     ///
     /// use rootcause::{prelude::*, report_collection::ReportCollection};
     ///
-    /// let inputs = vec!["1", "2", "foo", "4", "bar"];
-    /// let result: Result<BTreeSet<u8>, ReportCollection<std::num::ParseIntError>> = inputs
-    ///     .into_iter()
-    ///     .map(|s| s.parse::<u8>())
-    ///     .collect_reports();
+    /// fn parse_ids(line: &str) -> Result<BTreeSet<u32>, ReportCollection<ParseIntError>> {
+    ///     line.split(' ').map(|word| word.parse()).collect_reports()
+    /// }
     ///
-    /// // All errors were collected
-    /// assert!(result.is_err());
-    /// let errors = result.unwrap_err();
-    /// assert_eq!(errors.len(), 2); // "foo" and "bar" both failed
-    /// ```
-    ///
-    /// ## All Successful Items
-    ///
-    /// ```
-    /// use std::collections::BTreeSet;
-    ///
-    /// use rootcause::{prelude::*, report_collection::ReportCollection};
-    ///
-    /// let inputs = vec!["1", "2", "2"];
-    /// let result: Result<BTreeSet<u8>, ReportCollection<std::num::ParseIntError>> = inputs
-    ///     .into_iter()
-    ///     .map(|s| s.parse::<u8>())
-    ///     .collect_reports();
-    ///
-    /// assert!(result.is_ok());
-    /// let values = result.unwrap();
-    /// assert_eq!(values, BTreeSet::from([1u8, 2]));
+    /// assert_eq!(parse_ids("7 3 7").unwrap(), BTreeSet::from([3, 7]));
+    /// assert_eq!(parse_ids("7 x -1").unwrap_err().len(), 2);
     /// ```
     #[track_caller]
     fn collect_reports<Container, ThreadSafety>(
@@ -110,42 +82,25 @@ pub trait IteratorExt<A, E>: Sized + Iterator<Item = Result<A, E>> {
         Container: FromIterator<A>,
         E: IntoReport<ThreadSafety>;
 
-    /// Collects successful values into a `Vec`, or all errors into a
-    /// [`ReportCollection`].
-    ///
-    /// This is a specialized version of
-    /// [`collect_reports`](IteratorExt::collect_reports) that always
-    /// collects into a `Vec`. It may help with type inference and could
-    /// generate slightly more optimized code.
-    ///
-    /// # When to Use
-    ///
-    /// Use this method instead of
-    /// [`collect_reports`](IteratorExt::collect_reports) when:
-    /// - You're collecting into a `Vec` and want simpler type annotations
-    /// - You're in performance-critical code and want potential optimization
-    /// - Type inference is having trouble with the generic container parameter
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(Vec<A>)`: If all items were successful
-    /// - `Err(ReportCollection)`: If any errors occurred, containing all of
-    ///   them
+    /// Like [`collect_reports`](IteratorExt::collect_reports), but always
+    /// collects into a [`Vec`], so the container type does not need to be
+    /// annotated.
     ///
     /// # Examples
     ///
     /// ```
-    /// use rootcause::{prelude::*, report_collection::ReportCollection};
+    /// use rootcause::prelude::*;
     ///
-    /// let inputs = vec!["1", "2", "foo", "2", "bar"];
-    /// let result: Result<Vec<u8>, ReportCollection<std::num::ParseIntError>> = inputs
-    ///     .into_iter()
-    ///     .map(|s| s.parse::<u8>())
-    ///     .collect_reports_vec();
-    ///
-    /// assert!(result.is_err());
-    /// let errors = result.unwrap_err();
-    /// assert_eq!(errors.len(), 2); // Both "foo" and "bar" failed
+    /// # fn main() -> Result<(), Report> {
+    /// // The compiler knows that this is a `Vec<u16>`
+    /// let ports = "80 443"
+    ///     .split(' ')
+    ///     .map(|word| word.parse::<u16>())
+    ///     .collect_reports_vec()
+    ///     .context("Invalid ports")?;
+    /// assert_eq!(ports, [80, 443]);
+    /// # Ok(())
+    /// # }
     /// ```
     #[track_caller]
     fn collect_reports_vec<ThreadSafety>(
