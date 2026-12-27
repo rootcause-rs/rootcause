@@ -388,11 +388,10 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
     /// # Examples
     /// ```
     /// # use rootcause::prelude::*;
-    /// let mut report: Report = report!("error message");
-    /// let mut report_mut = report.as_mut();
-    /// report_mut = report_mut.attach("additional info");
+    /// let mut report: Report = report!("Connection refused");
+    /// report.as_mut().attach("host: db.example.com");
+    /// assert!(report.to_string().contains("host: db.example.com"));
     /// ```
-    #[must_use]
     pub fn attach<A>(mut self, attachment: A) -> Self
     where
         A: markers::ObjectMarkerFor<T> + core::fmt::Display + core::fmt::Debug,
@@ -420,7 +419,6 @@ impl<'a, C: ?Sized, T> ReportMut<'a, C, T> {
     /// let mut report_mut = report.as_mut();
     /// report_mut = report_mut.attach_custom::<handlers::Display, _>("info");
     /// ```
-    #[must_use]
     pub fn attach_custom<H, A>(mut self, attachment: A) -> Self
     where
         A: markers::ObjectMarkerFor<T>,
