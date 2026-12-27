@@ -6,128 +6,175 @@ use crate::{
     markers::{Local, Mutable, SendSync},
 };
 
-/// Extension trait for `Result` that provides error handling and reporting
-/// functionality.
+/// Extension methods for adding information to the error of a [`Result`].
 ///
-/// This trait adds methods to `Result` types that allow you to convert errors
-/// into [`Report`]s with additional context and attachments. It provides both
-/// thread-safe (`Send + Sync`) and local-only variants of each method.
+/// All methods return an `Ok` value unchanged. For an `Err`, they first convert
+/// the error into a [`Report`], unless it already is one, and then add to that
+/// report. Creating a report records the location of the caller.
 ///
-/// The methods in this trait fall into several categories:
+/// # Which method to use
 ///
-/// - **Converting to reports**: [`into_report`](ResultExt::into_report)
-///   converts the error into a [`Report`]
-/// - **Adding context**: [`context`](ResultExt::context),
-///   [`context_with`](ResultExt::context_with), and variants add a new context
-///   layer to the error
-/// - **Transforming contexts**: [`context_to`](ResultExt::context_to)
-///   converts the context via the [`ReportConversion`] trait, and
-///   [`context_transform`](ResultExt::context_transform) transforms it with
-///   a closure
-/// - **Adding attachments**: [`attach`](ResultExt::attach),
-///   [`attach_with`](ResultExt::attach_with), and variants add supplementary
-///   data to the error
+/// - [`context`] says what you were trying to do when the error happened. It
+///   adds a new level on top of the original error, and is what you want most
+///   of the time.
+/// - [`attach`] adds details to the error without adding a level, such as the
+///   input that caused it.
+/// - [`context_transform`] replaces the context instead of adding a level. Use
+///   it to turn a library's error into your own error type.
+/// - [`context_to`] also produces your own error type, but the conversion is a
+///   [`ReportConversion`] impl that you write once, instead of a closure at
+///   each call.
+/// - [`into_report`] only does the conversion. The `?` operator does the same,
+///   so you rarely need to call it.
 ///
-/// Each method has a `local_*` variant for working with types that are not
-/// `Send + Sync`.
+/// Most of these have variants, which can be combined:
+///
+/// - `*_with` takes a closure that is only called for an `Err`. Use it when
+///   creating the value is not free, for example if it uses [`format!`].
+/// - `*_custom` takes a [handler](crate::handlers) that decides how the value
+///   is formatted. You can write your own, or use [`handlers::Debug`] for types
+///   that do not implement `Display`.
+/// - `local_*` returns a [`Local`] report, which can contain values that are
+///   not `Send + Sync`, but cannot be sent to another thread.
+///
+/// See [`examples/context_methods.rs`] for a longer comparison.
+///
+/// # Examples
+///
+/// ```
+/// use rootcause::prelude::*;
+///
+/// fn parse_port(input: &str) -> Result<u16, Report> {
+///     let port: u16 = input
+///         .parse()
+///         .attach_with(|| format!("input: {input:?}"))
+///         .context("Invalid port")?;
+///     Ok(port)
+/// }
+///
+/// let report: Report = parse_port("http").unwrap_err();
+/// println!("{report}");
+/// # let output = report.to_string();
+/// # let lines: Vec<&str> = output.lines().filter(|line| !line.contains(".rs:")).collect();
+/// # assert_eq!(lines, [
+/// #     "",
+/// #     " ● Invalid port",
+/// #     " │",
+/// #     " ● invalid digit found in string",
+/// #     " ╰ input: \"http\"",
+/// # ]);
+/// ```
+///
+/// This prints:
+///
+/// ```text
+///  ● Invalid port
+///  ├ src/main.rs:7
+///  │
+///  ● invalid digit found in string
+///  ├ src/main.rs:6
+///  ╰ input: "http"
+/// ```
+///
+/// [`context`]: ResultExt::context
+/// [`attach`]: ResultExt::attach
+/// [`context_transform`]: ResultExt::context_transform
+/// [`context_to`]: ResultExt::context_to
+/// [`into_report`]: ResultExt::into_report
+/// [`handlers::Debug`]: struct@crate::handlers::Debug
+/// [`examples/context_methods.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/context_methods.rs
 pub trait ResultExt<V, E> {
-    /// Converts the error into a [`Report`].
+    /// Converts the error into a [`Report`] without adding anything to it.
     ///
-    /// If the result is `Ok`, returns the value unchanged. If the result is
-    /// `Err`, converts the error into a [`Report`].
-    ///
-    /// See also [`local_into_report`](ResultExt::local_into_report) for a
-    /// non-thread-safe version that works with types that are not
-    /// `Send + Sync`.
+    /// The `?` operator does the same conversion. This method is for when you
+    /// want to return or store the `Result` itself.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::io;
+    /// use std::num::{IntErrorKind, ParseIntError};
     ///
     /// use rootcause::prelude::*;
     ///
-    /// fn read_config() -> Result<String, io::Error> {
-    ///     std::fs::read_to_string("config.toml")
+    /// fn parse_port(input: &str) -> Result<u16, Report<ParseIntError>> {
+    ///     input.parse().into_report()
     /// }
     ///
-    /// let result: Result<String, Report<io::Error>> = read_config().into_report();
+    /// let report: Report<ParseIntError> = parse_port("").unwrap_err();
+    /// // The caller still has access to the original error
+    /// assert_eq!(report.current_context().kind(), &IntErrorKind::Empty);
     /// ```
     #[track_caller]
     fn into_report(self) -> Result<V, Report<E::Context, E::Ownership, SendSync>>
     where
         E: IntoReport<SendSync>;
 
-    /// Converts the error into a new [`Report`] using the provided context. The
-    /// current error is set as a child of the new [`Report`].
+    /// Adds a new level that describes what you were trying to do.
     ///
-    /// If the result is `Ok`, returns the value unchanged. If the result is
-    /// `Err`, converts the error into a report collection and adds the
-    /// provided context. The context becomes the primary error message,
-    /// with the original error becoming part of the error chain.
-    ///
-    /// This method also works when the original error is a
-    /// [`ReportCollection`], in which case all errors in that collection
-    /// are set as children of the new [`Report`].
-    ///
-    /// See also [`local_context`](ResultExt::local_context) for a
-    /// non-thread-safe version that works with types that are not
-    /// `Send + Sync`.
-    ///
-    /// [`ReportCollection`]: crate::report_collection::ReportCollection
+    /// The original error becomes a child of the new report. If the error is a
+    /// [`ReportCollection`], then all of its reports become children.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::io;
-    ///
     /// use rootcause::prelude::*;
     ///
-    /// fn fetch_data(path: &str) -> Result<Vec<u8>, io::Error> {
-    ///     std::fs::read(path)
+    /// fn parse_port(input: &str) -> Result<u16, Report<&'static str>> {
+    ///     input.parse().context("Invalid port")
     /// }
     ///
-    /// let result: Result<Vec<u8>, Report<&str>> =
-    ///     fetch_data("user_data.bz2").context("Failed to fetch user data");
+    /// let report: Report<&'static str> = parse_port("http").unwrap_err();
+    /// assert_eq!(report.current_context(), &"Invalid port");
+    /// assert_eq!(report.children().len(), 1);
     /// ```
+    ///
+    /// Combining several errors into one report:
+    ///
+    /// ```
+    /// use rootcause::prelude::*;
+    ///
+    /// fn parse_ports(inputs: &[&str]) -> Result<Vec<u16>, Report> {
+    ///     let ports: Vec<u16> = inputs
+    ///         .iter()
+    ///         .map(|input| input.parse::<u16>())
+    ///         .collect_reports()
+    ///         .context("Invalid ports")?;
+    ///     Ok(ports)
+    /// }
+    ///
+    /// let report: Report = parse_ports(&["80", "http", "-1"]).unwrap_err();
+    /// // One child for each of the two invalid ports
+    /// assert_eq!(report.children().len(), 2);
+    /// ```
+    ///
+    /// [`ReportCollection`]: crate::report_collection::ReportCollection
     #[track_caller]
     fn context<C>(self, context: C) -> Result<V, Report<C, Mutable, SendSync>>
     where
         E: IntoReportCollection<SendSync>,
         C: Send + Sync + core::fmt::Display + core::fmt::Debug;
 
-    /// Converts the error into a new [`Report`] using context generated by the
-    /// provided closure. The current error is set as a child of the new
-    /// [`Report`].
-    ///
-    /// This is similar to [`context`](ResultExt::context), but the context is
-    /// computed lazily using a closure. This can be useful when computing
-    /// the context is expensive, as the closure will only be called if an
-    /// error actually occurs.
-    ///
-    /// This method also works when the original error is a
-    /// [`ReportCollection`], in which case all errors in that collection
-    /// are set as children of the new [`Report`].
-    ///
-    /// See also [`local_context_with`](ResultExt::local_context_with) for a
-    /// non-thread-safe version that works with types that are not
-    /// `Send + Sync`.
-    ///
-    /// [`ReportCollection`]: crate::report_collection::ReportCollection
+    /// Like [`context`](ResultExt::context), but only creates the context if
+    /// there is an error.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::io;
-    ///
     /// use rootcause::prelude::*;
     ///
-    /// fn get_timestamp() -> String {
-    ///     "12:34:56".to_string()
+    /// # fn parse_ports(lines: &[&str]) -> Result<Vec<u16>, Report> {
+    /// # let mut ports = Vec::new();
+    /// for (index, line) in lines.iter().enumerate() {
+    ///     // The message is only formatted for lines that fail to parse
+    ///     let port: u16 = line
+    ///         .parse()
+    ///         .context_with(|| format!("Invalid port on line {}", index + 1))?;
+    ///     ports.push(port);
     /// }
-    ///
-    /// let result: Result<Vec<u8>, Report<String>> =
-    ///     std::fs::read("user_data.bz2").context_with(|| format!("Failed at {}", get_timestamp()));
+    /// # Ok(ports)
+    /// # }
+    /// # let report: Report = parse_ports(&["80", "443", "http"]).unwrap_err();
+    /// # assert_eq!(report.format_current_context().to_string(), "Invalid port on line 3");
     /// ```
     #[track_caller]
     fn context_with<C, F>(self, context: F) -> Result<V, Report<C, Mutable, SendSync>>
@@ -136,40 +183,35 @@ pub trait ResultExt<V, E> {
         F: FnOnce() -> C,
         C: Send + Sync + core::fmt::Display + core::fmt::Debug;
 
-    /// Converts the error into a new [`Report`] using the provided context.
-    /// The current error is set as a child of the new [`Report`].
-    ///
-    /// This is similar to [`context`](ResultExt::context), but uses a custom
-    /// [`ContextHandler`] to control how the context is formatted and
-    /// displayed.
-    ///
-    /// This method also works when the original error is a
-    /// [`ReportCollection`], in which case all errors in that collection
-    /// are set as children of the new [`Report`].
-    ///
-    /// See also [`local_context_custom`](ResultExt::local_context_custom) for a
-    /// non-thread-safe version that works with types that are not
-    /// `Send + Sync`.
-    ///
-    /// [`ContextHandler`]: handlers::ContextHandler
-    /// [`ReportCollection`]: crate::report_collection::ReportCollection
+    /// Like [`context`](ResultExt::context), but uses the handler `H` to format
+    /// the context.
     ///
     /// # Examples
     ///
-    /// ```
-    /// use std::io;
+    /// Using a context that does not implement `Display`. [`handlers::Debug`]
+    /// shows the value when the report is formatted with `{:?}`, and only the
+    /// name of the type when it is formatted with `{}`:
     ///
+    /// ```
     /// use rootcause::prelude::*;
     ///
-    /// #[derive(Debug)]
-    /// enum ErrorContext {
-    ///     DeserializationError,
-    ///     IoError,
+    /// #[derive(Debug, PartialEq)]
+    /// enum Step {
+    ///     ParsePort,
+    ///     Connect,
     /// }
     ///
-    /// let result: Result<Vec<u8>, Report<ErrorContext>> =
-    ///     std::fs::read("user_data.bz2").context_custom::<handlers::Debug, _>(ErrorContext::IoError);
+    /// let result: Result<u16, Report<Step>> = "http"
+    ///     .parse::<u16>()
+    ///     .context_custom::<handlers::Debug, _>(Step::ParsePort);
+    ///
+    /// let report: Report<Step> = result.unwrap_err();
+    /// // The caller can check which step failed
+    /// assert_eq!(report.current_context(), &Step::ParsePort);
+    /// assert!(format!("{report:?}").contains("ParsePort"));
     /// ```
+    ///
+    /// [`handlers::Debug`]: struct@crate::handlers::Debug
     #[track_caller]
     fn context_custom<H, C>(self, context: C) -> Result<V, Report<C, Mutable, SendSync>>
     where
@@ -177,47 +219,37 @@ pub trait ResultExt<V, E> {
         C: Send + Sync,
         H: handlers::ContextHandler<C>;
 
-    /// Converts the error into a new [`Report`] using context generated by the
-    /// provided closure. The current error is set as a child of the new
-    /// [`Report`].
-    ///
-    /// Combines the lazy evaluation of
-    /// [`context_with`](ResultExt::context_with) with the custom
-    /// handler capabilities of [`context_custom`](ResultExt::context_custom).
-    ///
-    /// This method also works when the original error is a
-    /// [`ReportCollection`], in which case all errors in that collection
-    /// are set as children of the new [`Report`].
-    ///
-    /// See also [`local_context_custom_with`](ResultExt::local_context_custom_with)
-    /// for a non-thread-safe version that works with types that are not
-    /// `Send + Sync`.
-    ///
-    /// [`ReportCollection`]: crate::report_collection::ReportCollection
+    /// Like [`context_custom`](ResultExt::context_custom), but only creates the
+    /// context if there is an error.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::io;
-    ///
     /// use rootcause::prelude::*;
     ///
     /// #[derive(Debug)]
-    /// struct ErrorContext {
-    ///     timestamp: String,
-    ///     operation: String,
+    /// struct InvalidLine {
+    ///     number: usize,
+    ///     text: String,
     /// }
     ///
-    /// fn expensive_computation() -> ErrorContext {
-    ///     ErrorContext {
-    ///         timestamp: "12:34:56".to_string(),
-    ///         operation: "file_read".to_string(),
-    ///     }
+    /// # fn parse_ports(lines: &[&str]) -> Result<Vec<u16>, Report<InvalidLine>> {
+    /// # let mut ports = Vec::new();
+    /// for (index, line) in lines.iter().enumerate() {
+    ///     // The line is only copied if it fails to parse
+    ///     let port: u16 = line
+    ///         .parse()
+    ///         .context_custom_with::<handlers::Debug, _, _>(|| InvalidLine {
+    ///             number: index + 1,
+    ///             text: line.to_string(),
+    ///         })?;
+    ///     ports.push(port);
     /// }
-    ///
-    /// let result: Result<Vec<u8>, Report<ErrorContext>> =
-    ///     std::fs::read("user_data.bz2")
-    ///         .context_custom_with::<handlers::Debug, _, _>(expensive_computation);
+    /// # Ok(ports)
+    /// # }
+    /// # let report: Report<InvalidLine> = parse_ports(&["80", "http"]).unwrap_err();
+    /// # assert_eq!(report.current_context().number, 2);
+    /// # assert_eq!(report.current_context().text, "http");
     /// ```
     #[track_caller]
     fn context_custom_with<H, C, F>(self, context: F) -> Result<V, Report<C, Mutable, SendSync>>
@@ -227,79 +259,92 @@ pub trait ResultExt<V, E> {
         C: Send + Sync,
         H: handlers::ContextHandler<C>;
 
-    /// Converts the error to a different context type using
-    /// [`ReportConversion`].
+    /// Converts the context to `C` with its [`ReportConversion`] impl.
     ///
-    /// If `Err`, converts the error into a [`Report`] and transforms it using
-    /// the [`ReportConversion`] implementation. Implement
-    /// [`ReportConversion`] once to define conversions, then use
-    /// [`context_to`](ResultExt::context_to) at call sites. The target type
-    /// `C` is typically inferred from the return type.
-    ///
-    /// See also: [`local_context_to`](ResultExt::local_context_to) (non-`Send +
-    /// Sync` version), [`examples/thiserror_interop.rs`] (integration
-    /// patterns).
-    ///
-    /// [`ReportConversion`]: crate::ReportConversion
-    /// [`examples/thiserror_interop.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/thiserror_interop.rs
+    /// This lets you decide in one place how an error becomes your own error
+    /// type, instead of at each call. The impl also decides whether the
+    /// original error is kept as a child.
     ///
     /// # Examples
     ///
     /// ```
-    /// # use rootcause::{ReportConversion, markers, prelude::*};
-    /// # #[derive(Debug)]
-    /// # enum AppError { Parse }
+    /// use std::num::ParseIntError;
+    ///
+    /// use rootcause::{ReportConversion, prelude::*};
+    ///
+    /// #[derive(Debug, PartialEq)]
+    /// enum AppError {
+    ///     InvalidNumber,
+    /// }
     /// # impl std::fmt::Display for AppError {
-    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "error") }
-    /// # }
-    /// # impl<O, T> ReportConversion<std::num::ParseIntError, O, T> for AppError
-    /// #   where AppError: markers::ObjectMarkerFor<T>
-    /// # {
-    /// #     fn convert_report(report: Report<std::num::ParseIntError, O, T>) -> Report<Self, markers::Mutable, T>
-    /// #     {
-    /// #         report.context(AppError::Parse)
+    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    /// #         write!(f, "invalid number")
     /// #     }
     /// # }
-    /// // After implementing ReportConversion, use at call sites:
-    /// let result: Result<i32, Report<AppError>> = "abc".parse::<i32>().context_to();
+    ///
+    /// impl<O, T> ReportConversion<ParseIntError, O, T> for AppError
+    /// where
+    ///     AppError: markers::ObjectMarkerFor<T>,
+    /// {
+    ///     fn convert_report(
+    ///         report: Report<ParseIntError, O, T>,
+    ///     ) -> Report<Self, markers::Mutable, T> {
+    ///         report.context(AppError::InvalidNumber)
+    ///     }
+    /// }
+    ///
+    /// fn parse_endpoint(host_id: &str, port: &str) -> Result<(u32, u16), Report<AppError>> {
+    ///     Ok((host_id.parse().context_to()?, port.parse().context_to()?))
+    /// }
+    ///
+    /// let report: Report<AppError> = parse_endpoint("7", "http").unwrap_err();
+    /// assert_eq!(report.current_context(), &AppError::InvalidNumber);
     /// ```
+    ///
+    /// [`examples/thiserror_interop.rs`] shows how to use this together with
+    /// `thiserror`.
+    ///
+    /// [`examples/thiserror_interop.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/thiserror_interop.rs
     #[track_caller]
     fn context_to<C>(self) -> Result<V, Report<C, Mutable, SendSync>>
     where
         E: IntoReport<SendSync>,
         C: ReportConversion<E::Context, E::Ownership, SendSync>;
 
-    /// Transforms the error's context using a closure, preserving the report
-    /// structure.
+    /// Replaces the context with the result of a closure.
     ///
-    /// If `Err`, converts to a [`Report`] and applies the closure to transform
-    /// the context in-place, keeping all children and attachments. Bypasses
-    /// the report creation hook.
-    /// See [`Report::context_transform`](crate::Report::context_transform) for
-    /// details.
-    ///
-    /// See also: [`local_context_transform`](ResultExt::local_context_transform) (non-`Send + Sync` version),
-    /// `context_transform_nested` (in the
-    /// [`rootcause-preformat`](https://docs.rs/rootcause-preformat) crate,
-    /// creates new parent), [`examples/context_methods.rs`] (comparison guide).
-    ///
-    /// [`examples/context_methods.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/context_methods.rs
+    /// Unlike [`context`](ResultExt::context), this does not add a level: The
+    /// report keeps its attachments, children and location. The closure takes
+    /// the original context by value, so the new context can contain it.
     ///
     /// # Examples
     ///
     /// ```
-    /// # use std::io;
-    /// # use rootcause::prelude::*;
+    /// use std::num::ParseIntError;
+    ///
+    /// use rootcause::prelude::*;
+    ///
     /// #[derive(Debug)]
     /// enum AppError {
-    ///     Io(io::Error)
+    ///     InvalidPort(ParseIntError),
     /// }
     /// # impl std::fmt::Display for AppError {
-    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "error") }
+    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    /// #         let AppError::InvalidPort(error) = self;
+    /// #         write!(f, "invalid port: {error}")
+    /// #     }
     /// # }
     ///
-    /// let result: Result<String, Report<AppError>> =
-    ///     std::fs::read_to_string("config.toml").context_transform(AppError::Io);
+    /// fn parse_port(input: &str) -> Result<u16, Report<AppError>> {
+    ///     input.parse().context_transform(AppError::InvalidPort)
+    /// }
+    ///
+    /// let report: Report<AppError> = parse_port("http").unwrap_err();
+    /// assert_eq!(
+    ///     report.format_current_context().to_string(),
+    ///     "invalid port: invalid digit found in string"
+    /// );
+    /// assert!(report.children().is_empty());
     /// ```
     #[track_caller]
     fn context_transform<C, F>(self, f: F) -> Result<V, Report<C, Mutable, SendSync>>
@@ -309,26 +354,25 @@ pub trait ResultExt<V, E> {
         F: FnOnce(E::Context) -> C,
         C: Send + Sync + core::fmt::Display + core::fmt::Debug;
 
-    /// Converts the error into a [`Report`] and adds the provided attachment to
-    /// the [`Report`].
+    /// Adds an attachment to the error, without adding a new level.
     ///
-    /// If the result is `Ok`, returns the value unchanged. If the result is
-    /// `Err`, converts the error into a [`Report`] and attaches the
-    /// provided data as an attachment. Attachments provide additional
-    /// context without changing the primary error message.
-    ///
-    /// See also [`local_attach`](ResultExt::local_attach) for a non-thread-safe
-    /// version that works with types that are not `Send + Sync`.
+    /// Use this for details that help with understanding the error, but that do
+    /// not describe what went wrong.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::io;
-    ///
     /// use rootcause::prelude::*;
     ///
-    /// let result: Result<Vec<u8>, Report<io::Error>> =
-    ///     std::fs::read("user_data.bz2").attach("while reading user_data.bz2");
+    /// # fn parse_port(input: &str) -> Result<u16, Report> {
+    /// let port: u16 = input
+    ///     .parse()
+    ///     .attach("Ports are numbers between 0 and 65535")?;
+    /// # Ok(port)
+    /// # }
+    /// # let output = parse_port("http").unwrap_err().to_string();
+    /// # assert!(output.contains("● invalid digit found in string"));
+    /// # assert!(output.contains("╰ Ports are numbers between 0 and 65535"));
     /// ```
     #[track_caller]
     fn attach<A>(self, attachment: A) -> Result<V, Report<E::Context, Mutable, SendSync>>
@@ -336,31 +380,22 @@ pub trait ResultExt<V, E> {
         E: IntoReport<SendSync, Ownership = Mutable>,
         A: 'static + Send + Sync + core::fmt::Display + core::fmt::Debug;
 
-    /// Converts the error into a [`Report`] and adds an attachment generated by
-    /// the provided closure to the [`Report`].
-    ///
-    /// This is similar to [`attach`](ResultExt::attach), but the attachment is
-    /// computed lazily using a closure. This can be useful when computing
-    /// the attachment is expensive, as the closure will only be called if
-    /// an error actually occurs.
-    ///
-    /// See also [`local_attach_with`](ResultExt::local_attach_with) for a
-    /// non-thread-safe version that works with types that are not
-    /// `Send + Sync`.
+    /// Like [`attach`](ResultExt::attach), but only creates the attachment if
+    /// there is an error.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::io;
-    ///
     /// use rootcause::prelude::*;
     ///
-    /// fn get_debug_info() -> String {
-    ///     "complex computation result".to_string()
-    /// }
-    ///
-    /// let result: Result<Vec<u8>, Report<io::Error>> =
-    ///     std::fs::read("user_data.bz2").attach_with(|| format!("debug info: {}", get_debug_info()));
+    /// # fn parse_port(input: &str) -> Result<u16, Report> {
+    /// // The original error does not say what the input was
+    /// let port: u16 = input
+    ///     .parse()
+    ///     .attach_with(|| format!("input: {input:?}"))?;
+    /// # Ok(port)
+    /// # }
+    /// # assert!(parse_port("http").unwrap_err().to_string().contains("╰ input: \"http\""));
     /// ```
     #[track_caller]
     fn attach_with<A, F>(self, attachment: F) -> Result<V, Report<E::Context, Mutable, SendSync>>
@@ -369,39 +404,37 @@ pub trait ResultExt<V, E> {
         F: FnOnce() -> A,
         A: 'static + Send + Sync + core::fmt::Display + core::fmt::Debug;
 
-    /// Converts the error into a [`Report`] and adds the provided attachment to
-    /// the [`Report`].
-    ///
-    /// This is similar to [`attach`](ResultExt::attach), but uses a custom
-    /// [`AttachmentHandler`] to control how the attachment is formatted and
-    /// displayed.
-    ///
-    /// See also [`local_attach_custom`](ResultExt::local_attach_custom) for a
-    /// non-thread-safe version that works with types that are not
-    /// `Send + Sync`.
-    ///
-    /// [`AttachmentHandler`]: handlers::AttachmentHandler
+    /// Like [`attach`](ResultExt::attach), but uses the handler `H` to format
+    /// the attachment.
     ///
     /// # Examples
     ///
+    /// Showing binary data as hexadecimal:
+    ///
     /// ```
-    /// use std::io;
+    /// use std::fmt;
     ///
-    /// use rootcause::prelude::*;
+    /// use rootcause::{handlers::AttachmentHandler, prelude::*};
     ///
-    /// #[derive(Debug)]
-    /// struct RequestMetadata {
-    ///     request_id: u64,
-    ///     user_id: u64,
+    /// struct Hex;
+    ///
+    /// impl AttachmentHandler<[u8; 4]> for Hex {
+    ///     fn display(value: &[u8; 4], f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    ///         value.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    ///     }
+    ///
+    ///     fn debug(value: &[u8; 4], f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    ///         Self::display(value, f)
+    ///     }
     /// }
     ///
-    /// let metadata = RequestMetadata {
-    ///     request_id: 12345,
-    ///     user_id: 67890,
-    /// };
+    /// fn parse_name(bytes: [u8; 4]) -> Result<String, Report> {
+    ///     let name: &str = std::str::from_utf8(&bytes).attach_custom::<Hex, _>(bytes)?;
+    ///     Ok(name.to_string())
+    /// }
     ///
-    /// let result: Result<Vec<u8>, Report<io::Error>> =
-    ///     std::fs::read("user_data.bz2").attach_custom::<handlers::Debug, _>(metadata);
+    /// let report: Report = parse_name([0xde, 0xad, 0xbe, 0xef]).unwrap_err();
+    /// assert!(report.to_string().contains("╰ deadbeef"));
     /// ```
     #[track_caller]
     fn attach_custom<H, A>(self, attachment: A) -> Result<V, Report<E::Context, Mutable, SendSync>>
@@ -410,39 +443,29 @@ pub trait ResultExt<V, E> {
         A: 'static + Send + Sync,
         H: handlers::AttachmentHandler<A>;
 
-    /// Converts the error into a [`Report`] and adds an attachment generated by
-    /// the provided closure to the [`Report`].
-    ///
-    /// Combines the lazy evaluation of [`attach_with`](ResultExt::attach_with)
-    /// with the custom handler capabilities of
-    /// [`attach_custom`](ResultExt::attach_custom).
-    ///
-    /// See also [`local_attach_custom_with`](ResultExt::local_attach_custom_with)
-    /// for a non-thread-safe version that works with types that are not
-    /// `Send + Sync`.
+    /// Like [`attach_custom`](ResultExt::attach_custom), but only creates the
+    /// attachment if there is an error.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::io;
-    ///
     /// use rootcause::prelude::*;
     ///
-    /// #[derive(Debug)]
-    /// struct RequestMetadata {
-    ///     request_id: u64,
-    ///     timestamp: String,
+    /// # fn sum(fields: &[&str]) -> Result<u32, Report> {
+    /// # let mut sum = 0;
+    /// for field in fields {
+    ///     // The fields are only copied if one of them fails to parse
+    ///     let value: u32 = field
+    ///         .parse()
+    ///         .attach_custom_with::<handlers::Debug, _, _>(|| {
+    ///             fields.iter().map(|field| field.to_string()).collect::<Vec<String>>()
+    ///         })?;
+    ///     sum += value;
     /// }
-    ///
-    /// fn expensive_computation() -> RequestMetadata {
-    ///     RequestMetadata {
-    ///         request_id: 12345,
-    ///         timestamp: "12:34:56".to_string(),
-    ///     }
-    /// }
-    ///
-    /// let result: Result<Vec<u8>, Report<io::Error>> = std::fs::read("user_data.bz2")
-    ///     .attach_custom_with::<handlers::Debug, _, _>(expensive_computation);
+    /// # Ok(sum)
+    /// # }
+    /// # let report: Report = sum(&["1", "x"]).unwrap_err();
+    /// # assert!(format!("{report:?}").contains(r#"["1", "x"]"#));
     /// ```
     #[track_caller]
     fn attach_custom_with<H, A, F>(
@@ -455,18 +478,8 @@ pub trait ResultExt<V, E> {
         A: 'static + Send + Sync,
         H: handlers::AttachmentHandler<A>;
 
-    /// Converts the error into a local (non-thread-safe) [`Report`].
-    ///
-    /// If the result is `Ok`, returns the value unchanged. If the result is
-    /// `Err`, converts the error into a [`Report`] that can contain types
+    /// Like [`into_report`](ResultExt::into_report), but also works for errors
     /// that are not `Send + Sync`.
-    ///
-    /// This allows you to use rootcause with error types that contain
-    /// thread-local data like [`Rc`](std::rc::Rc) or other `!Send` types.
-    ///
-    /// See also [`into_report`](ResultExt::into_report) for a thread-safe
-    /// version that returns a [`Report`] that can be sent across thread
-    /// boundaries.
     ///
     /// # Examples
     ///
@@ -475,61 +488,53 @@ pub trait ResultExt<V, E> {
     ///
     /// use rootcause::prelude::*;
     ///
-    /// // This error is neither Send nor Sync
     /// #[derive(Debug)]
-    /// struct MyError(Rc<String>);
+    /// struct SyntaxError {
+    ///     // Shared with the rest of the parser
+    ///     source_code: Rc<str>,
+    /// }
+    /// # impl fmt::Display for SyntaxError {
+    /// #     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// #         write!(f, "syntax error")
+    /// #     }
+    /// # }
+    /// # impl std::error::Error for SyntaxError {}
     ///
-    /// impl fmt::Display for MyError {
-    ///     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    ///         write!(f, "{}", self.0)
-    ///     }
+    /// fn check(source_code: &Rc<str>) -> Result<(), SyntaxError> {
+    ///     Err(SyntaxError {
+    ///         source_code: Rc::clone(source_code),
+    ///     })
     /// }
     ///
-    /// impl std::error::Error for MyError {}
-    ///
-    /// fn some_function() -> Result<String, MyError> {
-    ///     Err(MyError(Rc::new("error".to_string())))
-    /// }
-    ///
-    /// let result: Result<String, Report<MyError, _, markers::Local>> =
-    ///     some_function().local_into_report();
+    /// let source_code: Rc<str> = Rc::from("let = 1;");
+    /// let result: Result<(), Report<SyntaxError, markers::Mutable, markers::Local>> =
+    ///     check(&source_code).local_into_report();
+    /// assert!(Rc::ptr_eq(
+    ///     &result.unwrap_err().current_context().source_code,
+    ///     &source_code
+    /// ));
     /// ```
     #[track_caller]
     fn local_into_report(self) -> Result<V, Report<E::Context, E::Ownership, Local>>
     where
         E: IntoReport<Local>;
 
-    /// Converts the error into a new local (non-thread-safe) [`Report`] using
-    /// the provided context. The current error is set as a child of the new
-    /// [`Report`].
-    ///
-    /// If the result is `Ok`, returns the value unchanged. If the result is
-    /// `Err`, converts the error into a report collection and adds the
-    /// provided context. The context becomes the primary error message,
-    /// with the original error becoming part of the error chain.
-    ///
-    /// This method also works when the original error is a
-    /// [`ReportCollection`], in which case all errors in that collection
-    /// are set as children of the new [`Report`].
-    ///
-    /// See also [`context`](ResultExt::context) for a thread-safe version that
-    /// returns a [`Report`] that can be sent across thread boundaries.
-    ///
-    /// [`ReportCollection`]: crate::report_collection::ReportCollection
+    /// Like [`context`](ResultExt::context), but also works for errors and
+    /// contexts that are not `Send + Sync`.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::{io, rc::Rc};
-    ///
+    /// # use std::rc::Rc;
+    /// #
     /// use rootcause::prelude::*;
     ///
-    /// fn fetch_data(path: &str) -> Result<Vec<u8>, io::Error> {
-    ///     std::fs::read(path)
-    /// }
+    /// // Shared with the rest of the program, and not `Send + Sync`
+    /// let file_name: Rc<str> = Rc::from("ports.txt");
     ///
-    /// let result: Result<Vec<u8>, Report<Rc<&str>, _, markers::Local>> =
-    ///     fetch_data("user_data.bz2").local_context(Rc::from("Failed to fetch user data"));
+    /// let result: Result<u16, Report<Rc<str>, markers::Mutable, markers::Local>> =
+    ///     "http".parse::<u16>().local_context(file_name);
+    /// assert_eq!(&**result.unwrap_err().current_context(), "ports.txt");
     /// ```
     #[track_caller]
     fn local_context<C>(self, context: C) -> Result<V, Report<C, Mutable, Local>>
@@ -537,54 +542,38 @@ pub trait ResultExt<V, E> {
         E: IntoReportCollection<Local>,
         C: core::fmt::Display + core::fmt::Debug;
 
-    /// Converts the error into a new local (non-thread-safe) [`Report`] using
-    /// context generated by the provided closure. The current error is set
-    /// as a child of the new [`Report`].
-    ///
-    /// This is similar to [`local_context`](ResultExt::local_context), but the
-    /// context is computed lazily using a closure. This can be useful when
-    /// computing the context is expensive, as the closure will only be
-    /// called if an error actually occurs.
-    ///
-    /// This method also works when the original error is a
-    /// [`ReportCollection`], in which case all errors in that collection
-    /// are set as children of the new [`Report`].
-    ///
-    /// See also [`context_with`](ResultExt::context_with) for a thread-safe
-    /// version that returns a [`Report`] that can be sent across thread
-    /// boundaries.
-    ///
-    /// [`ReportCollection`]: crate::report_collection::ReportCollection
+    /// Like [`context_with`](ResultExt::context_with), but also works for
+    /// errors and contexts that are not `Send + Sync`.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::{io, rc::Rc};
-    ///
+    /// # use std::rc::Rc;
+    /// #
     /// use rootcause::prelude::*;
     ///
     /// #[derive(Debug)]
-    /// struct ContextData {
-    ///     timestamp: Rc<String>,
-    ///     operation: String,
+    /// struct InvalidLine {
+    ///     // Shared with the rest of the program, and not `Send + Sync`
+    ///     file_name: Rc<str>,
+    ///     line: usize,
     /// }
+    /// # impl std::fmt::Display for InvalidLine {
+    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    /// #         write!(f, "Invalid port at {}:{}", self.file_name, self.line)
+    /// #     }
+    /// # }
     ///
-    /// impl std::fmt::Display for ContextData {
-    ///     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    ///         write!(f, "{}: {}", self.timestamp, self.operation)
-    ///     }
-    /// }
-    ///
-    /// fn expensive_computation() -> ContextData {
-    ///     // Expensive computation that builds context data
-    ///     ContextData {
-    ///         timestamp: Rc::new("12:34:56".to_string()),
-    ///         operation: "file_read".to_string(),
-    ///     }
-    /// }
-    ///
-    /// let result: Result<Vec<u8>, Report<ContextData, _, markers::Local>> =
-    ///     std::fs::read("user_data.bz2").local_context_with(expensive_computation);
+    /// let file_name: Rc<str> = Rc::from("ports.txt");
+    /// let result: Result<u16, Report<InvalidLine, markers::Mutable, markers::Local>> =
+    ///     "http".parse::<u16>().local_context_with(|| InvalidLine {
+    ///         file_name: Rc::clone(&file_name),
+    ///         line: 3,
+    ///     });
+    /// assert_eq!(
+    ///     result.unwrap_err().format_current_context().to_string(),
+    ///     "Invalid port at ports.txt:3"
+    /// );
     /// ```
     #[track_caller]
     fn local_context_with<C, F>(self, context: F) -> Result<V, Report<C, Mutable, Local>>
@@ -593,41 +582,23 @@ pub trait ResultExt<V, E> {
         F: FnOnce() -> C,
         C: core::fmt::Display + core::fmt::Debug;
 
-    /// Converts the error into a new local (non-thread-safe) [`Report`] using
-    /// the provided context. The current error is set as a child of the new
-    /// [`Report`].
-    ///
-    /// This is similar to [`local_context`](ResultExt::local_context), but uses
-    /// a custom [`ContextHandler`] to control how the context is formatted
-    /// and displayed.
-    ///
-    /// This method also works when the original error is a
-    /// [`ReportCollection`], in which case all errors in that collection
-    /// are set as children of the new [`Report`].
-    ///
-    /// See also [`context_custom`](ResultExt::context_custom) for a thread-safe
-    /// version that returns a [`Report`] that can be sent across thread
-    /// boundaries.
-    ///
-    /// [`ContextHandler`]: handlers::ContextHandler
-    /// [`ReportCollection`]: crate::report_collection::ReportCollection
+    /// Like [`context_custom`](ResultExt::context_custom), but also works for
+    /// errors and contexts that are not `Send + Sync`.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::{io, rc::Rc};
-    ///
+    /// # use std::rc::Rc;
+    /// #
     /// use rootcause::prelude::*;
     ///
-    /// #[derive(Debug)]
-    /// enum ErrorContext {
-    ///     DeserializationError,
-    ///     IoError,
-    /// }
+    /// // Shared with the rest of the program, and not `Send + Sync`
+    /// let file_name: Rc<str> = Rc::from("ports.txt");
     ///
-    /// let result: Result<Vec<u8>, Report<Rc<ErrorContext>, _, markers::Local>> =
-    ///     std::fs::read("user_data.bz2")
-    ///         .local_context_custom::<handlers::Debug, _>(Rc::new(ErrorContext::IoError));
+    /// let result: Result<u16, Report<Rc<str>, markers::Mutable, markers::Local>> = "http"
+    ///     .parse::<u16>()
+    ///     .local_context_custom::<handlers::Debug, _>(file_name);
+    /// assert!(format!("{:?}", result.unwrap_err()).contains("ports.txt"));
     /// ```
     #[track_caller]
     fn local_context_custom<H, C>(self, context: C) -> Result<V, Report<C, Mutable, Local>>
@@ -635,48 +606,31 @@ pub trait ResultExt<V, E> {
         E: IntoReportCollection<Local>,
         H: handlers::ContextHandler<C>;
 
-    /// Converts the error into a new local (non-thread-safe) [`Report`] using
-    /// context generated by the provided closure. The current error is set
-    /// as a child of the new [`Report`].
-    ///
-    /// Combines the lazy evaluation of
-    /// [`local_context_with`](ResultExt::local_context_with) with the custom
-    /// handler capabilities of
-    /// [`local_context_custom`](ResultExt::local_context_custom).
-    ///
-    /// This method also works when the original error is a
-    /// [`ReportCollection`], in which case all errors in that collection
-    /// are set as children of the new [`Report`].
-    ///
-    /// See also [`context_custom_with`](ResultExt::context_custom_with) for a
-    /// thread-safe version that returns a [`Report`] that can be sent
-    /// across thread boundaries.
-    ///
-    /// [`ReportCollection`]: crate::report_collection::ReportCollection
+    /// Like [`context_custom_with`](ResultExt::context_custom_with), but also
+    /// works for errors and contexts that are not `Send + Sync`.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::{io, rc::Rc};
-    ///
+    /// # use std::rc::Rc;
+    /// #
     /// use rootcause::prelude::*;
     ///
     /// #[derive(Debug)]
-    /// struct ErrorContext {
-    ///     timestamp: Rc<String>,
-    ///     operation: String,
+    /// struct InvalidLine {
+    ///     // Shared with the rest of the program, and not `Send + Sync`
+    ///     file_name: Rc<str>,
+    ///     line: usize,
     /// }
     ///
-    /// fn expensive_computation() -> Rc<ErrorContext> {
-    ///     Rc::new(ErrorContext {
-    ///         timestamp: Rc::new("12:34:56".to_string()),
-    ///         operation: "file_read".to_string(),
-    ///     })
-    /// }
-    ///
-    /// let result: Result<Vec<u8>, Report<Rc<ErrorContext>, _, markers::Local>> =
-    ///     std::fs::read("user_data.bz2")
-    ///         .local_context_custom_with::<handlers::Debug, _, _>(expensive_computation);
+    /// let file_name: Rc<str> = Rc::from("ports.txt");
+    /// let result: Result<u16, Report<InvalidLine, markers::Mutable, markers::Local>> = "http"
+    ///     .parse::<u16>()
+    ///     .local_context_custom_with::<handlers::Debug, _, _>(|| InvalidLine {
+    ///         file_name: Rc::clone(&file_name),
+    ///         line: 3,
+    ///     });
+    /// assert_eq!(result.unwrap_err().current_context().line, 3);
     /// ```
     #[track_caller]
     fn local_context_custom_with<H, C, F>(self, context: F) -> Result<V, Report<C, Mutable, Local>>
@@ -685,33 +639,43 @@ pub trait ResultExt<V, E> {
         F: FnOnce() -> C,
         H: handlers::ContextHandler<C>;
 
-    /// Non-`Send + Sync` version of [`context_to`](ResultExt::context_to).
-    ///
-    /// Converts the error to a different context type using
-    /// [`ReportConversion`], producing a local (non-thread-safe)
-    /// [`Report`]. Allows working with context types that are not `Send +
-    /// Sync`.
-    ///
-    /// [`ReportConversion`]: crate::ReportConversion
+    /// Like [`context_to`](ResultExt::context_to), but also works for errors
+    /// and contexts that are not `Send + Sync`.
     ///
     /// # Examples
     ///
     /// ```
-    /// # use std::rc::Rc;
-    /// # use rootcause::{ReportConversion, markers, prelude::*};
-    /// # #[derive(Debug)]
-    /// # struct LocalError(Rc<str>);
-    /// # impl std::fmt::Display for LocalError {
-    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "error") }
-    /// # }
-    /// # impl<O> ReportConversion<std::num::ParseIntError, O, markers::Local> for LocalError {
-    /// #     fn convert_report(report: Report<std::num::ParseIntError, O, markers::Local>) -> Report<Self, markers::Mutable, markers::Local>
-    /// #     {
-    /// #         report.context(LocalError(Rc::from("error")))
+    /// # use std::{num::ParseIntError, rc::Rc};
+    /// #
+    /// use rootcause::{ReportConversion, prelude::*};
+    ///
+    /// #[derive(Debug)]
+    /// struct ParseFailed {
+    ///     // `Rc` is not `Send + Sync`
+    ///     message: Rc<str>,
+    /// }
+    /// # impl std::fmt::Display for ParseFailed {
+    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    /// #         write!(f, "{}", self.message)
     /// #     }
     /// # }
-    /// // After implementing ReportConversion:
-    /// let result: Result<i32, Report<LocalError, _, markers::Local>> = "abc".parse::<i32>().local_context_to();
+    ///
+    /// // Only implemented for `Local` reports
+    /// impl<O> ReportConversion<ParseIntError, O, markers::Local> for ParseFailed {
+    ///     fn convert_report(
+    ///         report: Report<ParseIntError, O, markers::Local>,
+    ///     ) -> Report<Self, markers::Mutable, markers::Local> {
+    ///         let message: Rc<str> = Rc::from(report.current_context().to_string());
+    ///         report.context(ParseFailed { message })
+    ///     }
+    /// }
+    ///
+    /// let result: Result<u16, Report<ParseFailed, markers::Mutable, markers::Local>> =
+    ///     "http".parse::<u16>().local_context_to();
+    /// assert_eq!(
+    ///     &*result.unwrap_err().current_context().message,
+    ///     "invalid digit found in string"
+    /// );
     /// ```
     #[track_caller]
     fn local_context_to<C>(self) -> Result<V, Report<C, Mutable, Local>>
@@ -719,29 +683,36 @@ pub trait ResultExt<V, E> {
         E: IntoReport<Local>,
         C: ReportConversion<E::Context, E::Ownership, Local>;
 
-    /// Non-`Send + Sync` version of
-    /// [`context_transform`](ResultExt::context_transform).
-    ///
-    /// Transforms the error's context using a closure, preserving the report
-    /// structure. Produces a local (non-thread-safe) [`Report`].
+    /// Like [`context_transform`](ResultExt::context_transform), but also works
+    /// for errors and contexts that are not `Send + Sync`.
     ///
     /// # Examples
     ///
     /// ```
-    /// # use std::io;
-    /// use std::rc::Rc;
+    /// # use std::{num::ParseIntError, rc::Rc};
+    /// #
     /// use rootcause::prelude::*;
     ///
     /// #[derive(Debug)]
-    /// enum AppError {
-    ///     Io(Rc<io::Error>)  // Rc is not Send + Sync
+    /// struct InvalidPort {
+    ///     // Shared with the rest of the program, and not `Send + Sync`
+    ///     file_name: Rc<str>,
+    ///     error: ParseIntError,
     /// }
-    /// # impl std::fmt::Display for AppError {
-    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "error") }
+    /// # impl std::fmt::Display for InvalidPort {
+    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    /// #         write!(f, "invalid port in {}: {}", self.file_name, self.error)
+    /// #     }
     /// # }
     ///
-    /// let result: Result<String, Report<AppError, _, markers::Local>> =
-    ///     std::fs::read_to_string("config.toml").local_context_transform(|e| AppError::Io(Rc::new(e)));
+    /// let file_name: Rc<str> = Rc::from("ports.txt");
+    /// let result: Result<u16, Report<InvalidPort, markers::Mutable, markers::Local>> = "http"
+    ///     .parse::<u16>()
+    ///     .local_context_transform(|error| InvalidPort { file_name, error });
+    /// assert_eq!(
+    ///     result.unwrap_err().format_current_context().to_string(),
+    ///     "invalid port in ports.txt: invalid digit found in string"
+    /// );
     /// ```
     #[track_caller]
     fn local_context_transform<C, F>(self, f: F) -> Result<V, Report<C, Mutable, Local>>
@@ -751,29 +722,22 @@ pub trait ResultExt<V, E> {
         F: FnOnce(E::Context) -> C,
         C: core::fmt::Display + core::fmt::Debug;
 
-    /// Converts the error into a local (non-thread-safe) [`Report`] and adds
-    /// the provided attachment to the [`Report`].
-    ///
-    /// If the result is `Ok`, returns the value unchanged. If the result is
-    /// `Err`, converts the error into a [`Report`] and attaches the
-    /// provided data as an attachment. Attachments provide additional
-    /// context without changing the primary error message.
-    ///
-    /// See also [`attach`](ResultExt::attach) for a thread-safe version that
-    /// returns a [`Report`] that can be sent across thread boundaries.
+    /// Like [`attach`](ResultExt::attach), but also works for errors and
+    /// attachments that are not `Send + Sync`.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::{io, rc::Rc};
-    ///
+    /// # use std::rc::Rc;
+    /// #
     /// use rootcause::prelude::*;
     ///
-    /// // In this case it might make more sense to use `local_attach_with`, but
-    /// // you can assume that the attachment is pre-computed.
-    /// let attachment: Rc<&str> = Rc::from("input: invalid_data");
-    /// let result: Result<Vec<u8>, Report<io::Error, _, markers::Local>> =
-    ///     std::fs::read("user_data.bz2").local_attach(attachment);
+    /// // Shared with the rest of the program, and not `Send + Sync`
+    /// let file_name: Rc<str> = Rc::from("ports.txt");
+    ///
+    /// let result: Result<u16, Report<_, markers::Mutable, markers::Local>> =
+    ///     "http".parse::<u16>().local_attach(file_name);
+    /// assert!(result.unwrap_err().to_string().contains("╰ ports.txt"));
     /// ```
     #[track_caller]
     fn local_attach<A>(self, attachment: A) -> Result<V, Report<E::Context, Mutable, Local>>
@@ -781,32 +745,23 @@ pub trait ResultExt<V, E> {
         E: IntoReport<Local, Ownership = Mutable>,
         A: 'static + core::fmt::Display + core::fmt::Debug;
 
-    /// Converts the error into a local (non-thread-safe) [`Report`] and adds an
-    /// attachment generated by the provided closure to the [`Report`].
-    ///
-    /// This is similar to [`local_attach`](ResultExt::local_attach), but the
-    /// attachment is computed lazily using a closure. This can be useful
-    /// when computing the attachment is expensive, as the closure will only
-    /// be called if an error actually occurs.
-    ///
-    /// See also [`attach_with`](ResultExt::attach_with) for a thread-safe
-    /// version that returns a [`Report`] that can be sent across thread
-    /// boundaries.
+    /// Like [`attach_with`](ResultExt::attach_with), but also works for errors
+    /// and attachments that are not `Send + Sync`.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::{io, rc::Rc};
-    ///
+    /// # use std::rc::Rc;
+    /// #
     /// use rootcause::prelude::*;
     ///
-    /// fn get_debug_info() -> String {
-    ///     "complex computation result".to_string()
-    /// }
+    /// // Shared with the rest of the program, and not `Send + Sync`
+    /// let file_name: Rc<str> = Rc::from("ports.txt");
     ///
-    /// let result: Result<Vec<u8>, Report<io::Error, _, markers::Local>> =
-    ///     std::fs::read("user_data.bz2")
-    ///         .local_attach_with(|| Rc::new(format!("debug info: {}", get_debug_info())));
+    /// let result: Result<u16, Report<_, markers::Mutable, markers::Local>> = "http"
+    ///     .parse::<u16>()
+    ///     .local_attach_with(|| Rc::clone(&file_name));
+    /// assert!(result.unwrap_err().to_string().contains("╰ ports.txt"));
     /// ```
     #[track_caller]
     fn local_attach_with<A, F>(
@@ -818,41 +773,24 @@ pub trait ResultExt<V, E> {
         F: FnOnce() -> A,
         A: 'static + core::fmt::Display + core::fmt::Debug;
 
-    /// Converts the error into a local (non-thread-safe) [`Report`] and adds
-    /// the provided attachment to the [`Report`].
-    ///
-    /// This is similar to [`local_attach`](ResultExt::local_attach), but uses a
-    /// custom [`AttachmentHandler`] to control how the attachment is
-    /// formatted and displayed.
-    ///
-    /// See also [`attach_custom`](ResultExt::attach_custom) for a thread-safe
-    /// version that returns a [`Report`] that can be sent across thread
-    /// boundaries.
-    ///
-    /// [`AttachmentHandler`]: handlers::AttachmentHandler
+    /// Like [`attach_custom`](ResultExt::attach_custom), but also works for
+    /// errors and attachments that are not `Send + Sync`.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::{io, rc::Rc};
-    ///
+    /// # use std::{cell::Cell, rc::Rc};
+    /// #
     /// use rootcause::prelude::*;
     ///
-    /// #[derive(Debug)]
-    /// struct RequestMetadata {
-    ///     request_id: Rc<u64>,
-    ///     user_id: u64,
-    /// }
+    /// // Counts all attempts made by this thread, and does not implement `Display`
+    /// let attempts: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     ///
-    /// // In this case it might make more sense to use `local_attach_custom_with`, but
-    /// // you can assume that the attachment is pre-computed.
-    /// let metadata: Rc<RequestMetadata> = Rc::new(RequestMetadata {
-    ///     request_id: Rc::new(12345),
-    ///     user_id: 67890,
-    /// });
-    ///
-    /// let result: Result<Vec<u8>, Report<io::Error, _, markers::Local>> =
-    ///     std::fs::read("user_data.bz2").local_attach_custom::<handlers::Debug, _>(metadata);
+    /// attempts.set(attempts.get() + 1);
+    /// let result: Result<u16, Report<_, markers::Mutable, markers::Local>> = "http"
+    ///     .parse::<u16>()
+    ///     .local_attach_custom::<handlers::Debug, _>(Rc::clone(&attempts));
+    /// assert!(format!("{:?}", result.unwrap_err()).contains("Cell { value: 1 }"));
     /// ```
     #[track_caller]
     fn local_attach_custom<H, A>(
@@ -864,41 +802,31 @@ pub trait ResultExt<V, E> {
         E: IntoReport<Local, Ownership = Mutable>,
         H: handlers::AttachmentHandler<A>;
 
-    /// Converts the error into a local (non-thread-safe) [`Report`] and adds an
-    /// attachment generated by the provided closure to the [`Report`].
-    ///
-    /// Combines the lazy evaluation of
-    /// [`local_attach_with`](ResultExt::local_attach_with) with the custom
-    /// handler capabilities of
-    /// [`local_attach_custom`](ResultExt::local_attach_custom).
-    ///
-    /// See also [`attach_custom_with`](ResultExt::attach_custom_with) for a
-    /// thread-safe version that returns a [`Report`] that can be sent
-    /// across thread boundaries.
+    /// Like [`attach_custom_with`](ResultExt::attach_custom_with), but also
+    /// works for errors and attachments that are not `Send + Sync`.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::{io, rc::Rc};
-    ///
+    /// # use std::rc::Rc;
+    /// #
     /// use rootcause::prelude::*;
     ///
     /// #[derive(Debug)]
-    /// struct RequestMetadata {
-    ///     request_id: Rc<u64>,
-    ///     timestamp: String,
+    /// struct Position {
+    ///     // Shared with the rest of the program, and not `Send + Sync`
+    ///     file_name: Rc<str>,
+    ///     line: usize,
     /// }
     ///
-    /// fn expensive_computation() -> RequestMetadata {
-    ///     RequestMetadata {
-    ///         request_id: Rc::new(12345),
-    ///         timestamp: "12:34:56".to_string(),
-    ///     }
-    /// }
-    ///
-    /// let result: Result<Vec<u8>, Report<io::Error, _, markers::Local>> =
-    ///     std::fs::read("user_data.bz2")
-    ///         .local_attach_custom_with::<handlers::Debug, _, _>(|| Rc::new(expensive_computation()));
+    /// let file_name: Rc<str> = Rc::from("ports.txt");
+    /// let result: Result<u16, Report<_, markers::Mutable, markers::Local>> = "http"
+    ///     .parse::<u16>()
+    ///     .local_attach_custom_with::<handlers::Debug, _, _>(|| Position {
+    ///         file_name: Rc::clone(&file_name),
+    ///         line: 3,
+    ///     });
+    /// assert!(format!("{:?}", result.unwrap_err()).contains("line: 3"));
     /// ```
     #[track_caller]
     fn local_attach_custom_with<H, A, F>(
