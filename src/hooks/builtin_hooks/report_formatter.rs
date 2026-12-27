@@ -221,11 +221,11 @@ pub struct DefaultReportFormatter {
     /// Optional separator inserted between sibling child contexts
     pub child_child_separator: Option<&'static str>,
 
-    /// Formatting for the "Following the error chain" header when it's not the
+    /// Formatting for the "Caused by:" header of a source chain when it's not the
     /// last piece of data for the report node
     pub source_chain_header_middle_formatting: NodeConfig,
 
-    /// Formatting for the "Following the error chain" header when it's the
+    /// Formatting for the "Caused by:" header of a source chain when it's the
     /// last piece of data for the report node
     pub source_chain_header_last_formatting: NodeConfig,
 
@@ -1214,6 +1214,30 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
         // Check if we have omitted errors
         let has_omitted = source.is_some();
 
+        // Many errors include the message of their source in their own message.
+        // Repeating it would only add noise, so we skip those sources.
+        let mut previous =
+            format_to_string(report.format_current_context(), context_style.function)?;
+        let mut result = Ok(());
+        sources.retain(
+            |source| match format_to_string(source, context_style.function) {
+                Ok(text) if previous.contains(text.trim()) => false,
+                Ok(text) => {
+                    previous = text;
+                    true
+                }
+                Err(error) => {
+                    result = Err(error);
+                    true
+                }
+            },
+        );
+        result?;
+
+        if sources.is_empty() && !has_omitted {
+            return Ok(false);
+        }
+
         // Format using format_node to get proper tree structure
         let header_formatting = if has_more_data {
             &self.config.source_chain_header_middle_formatting
@@ -1224,7 +1248,7 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
         self.format_node(
             tmp_value_buffer,
             header_formatting,
-            "Following the error chain for the context:",
+            "Caused by:",
             FormattingFunction::Display,
             |this, tmp_value_buffer| {
                 // Format each source
@@ -1313,4 +1337,16 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
         self.formatter.write_str(self.config.appendices_footer)?;
         Ok(())
     }
+}
+
+fn format_to_string(
+    value: impl fmt::Display + fmt::Debug,
+    function: FormattingFunction,
+) -> Result<String, fmt::Error> {
+    let mut output = String::new();
+    match function {
+        FormattingFunction::Display => write!(output, "{value}")?,
+        FormattingFunction::Debug => write!(output, "{value:?}")?,
+    }
+    Ok(output)
 }

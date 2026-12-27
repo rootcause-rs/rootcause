@@ -192,7 +192,8 @@ where
         value: &error_stack::Report<C>,
         formatter: &mut core::fmt::Formatter<'_>,
     ) -> core::fmt::Result {
-        core::fmt::Display::fmt(value, formatter)
+        // Only the alternate format includes the contexts below the current one
+        write!(formatter, "{value:#}")
     }
 
     fn debug(

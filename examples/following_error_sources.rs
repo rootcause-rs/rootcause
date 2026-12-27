@@ -1,25 +1,20 @@
-//! Demonstrates how following error sources reveals valuable diagnostic
-//! information hidden in error chains.
-//!
-//! Many error types (like `reqwest::Error`) wrap underlying causes but only
-//! display a generic message at the top level. This example shows how enabling
-//! source chain traversal dramatically improves error clarity.
-//!
-//! ## What are error sources?
+//! Demonstrates how error sources are shown, and how to change it.
 //!
 //! In Rust's error system, errors can implement `Error::source()` to point to
 //! their underlying cause, creating a chain. For example, a network error might
-//! have an IO error as its source, which has an OS error as its source. By
-//! default, rootcause only displays the top-level error. Enabling source
-//! following traverses this chain to show the complete diagnostic picture.
+//! have an IO error as its source. Many errors only describe the outermost
+//! problem in their own message, so rootcause shows the whole chain by default.
+//!
+//! If the chain is too noisy for some error type, then you can install a hook
+//! to limit it or turn it off.
 
 use rootcause::{
     ReportRef,
+    handlers::{ContextFormattingStyle, FormattingFunction},
     hooks::{Hooks, context_formatter::ContextFormatterHook},
     markers::{Local, Uncloneable},
     prelude::*,
 };
-use rootcause_internals::handlers::{ContextFormattingStyle, FormattingFunction};
 
 /// Simulates making an HTTP request that fails
 async fn make_request(url: &str) -> Result<String, Report> {
@@ -29,10 +24,10 @@ async fn make_request(url: &str) -> Result<String, Report> {
     Ok(body)
 }
 
-/// Context formatter that enables source chain following for reqwest::Error
-struct ReqwestErrorFormatter;
+/// Context formatter that hides the sources of `reqwest::Error`
+struct HideReqwestSources;
 
-impl ContextFormatterHook<reqwest::Error> for ReqwestErrorFormatter {
+impl ContextFormatterHook<reqwest::Error> for HideReqwestSources {
     fn preferred_context_formatting_style(
         &self,
         _report: ReportRef<'_, reqwest::Error, Uncloneable, Local>,
@@ -40,9 +35,9 @@ impl ContextFormatterHook<reqwest::Error> for ReqwestErrorFormatter {
     ) -> ContextFormattingStyle {
         ContextFormattingStyle {
             function: report_formatting_function,
-            // Enable following the error source chain
-            follow_source: true,
-            // Follow the full chain (no depth limit)
+            // Set this to `true` and use `follow_source_depth` to show only the
+            // first few sources
+            follow_source: false,
             follow_source_depth: None,
         }
     }
@@ -50,38 +45,23 @@ impl ContextFormatterHook<reqwest::Error> for ReqwestErrorFormatter {
 
 #[tokio::main]
 async fn main() {
-    // Many error types (reqwest, hyper, tokio) have rich source chains but only
-    // show generic top-level messages. Enable source following to see the full
-    // diagnostic chain.
-
-    println!("Without source following:\n");
-
-    let result1 = make_request("https://this-domain-definitely-does-not-exist-12345.com")
+    let result = make_request("https://this-domain-definitely-does-not-exist-12345.com")
         .await
         .context("Failed to fetch user data");
 
-    if let Err(err) = result1 {
-        println!("{err}\n");
-    }
+    let Err(report) = result else {
+        println!("The request unexpectedly succeeded");
+        return;
+    };
 
-    println!("With source following:\n");
+    println!("Default formatting:\n{report}\n");
 
-    // Install a hook to follow the source chain for all reqwest::Error instances
+    // Hooks apply when a report is formatted, so this also affects reports that
+    // have already been created.
     Hooks::new()
-        .context_formatter::<reqwest::Error, _>(ReqwestErrorFormatter)
+        .context_formatter::<reqwest::Error, _>(HideReqwestSources)
         .install()
         .expect("Failed to install hooks");
 
-    let result2 = make_request("https://this-domain-definitely-does-not-exist-12345.com")
-        .await
-        .context("Failed to fetch user data");
-
-    if let Err(err) = result2 {
-        println!("{err}\n");
-    }
-
-    // Note: For your own error types, you can also enable source following
-    // per-instance using ContextHandler. See custom_handler.rs for the handler
-    // pattern, then implement preferred_formatting_style() to return
-    // ContextFormattingStyle with follow_source: true.
+    println!("With the sources hidden:\n{report}");
 }

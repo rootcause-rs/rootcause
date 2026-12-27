@@ -37,7 +37,7 @@
 //! // std::thread::spawn(move || { ... send_sync_report ... });
 //! ```
 
-use alloc::{format, string::String};
+use alloc::{boxed::Box, format, string::String};
 use core::any::TypeId;
 
 use rootcause::{
@@ -99,6 +99,7 @@ pub struct PreformattedContext {
     original_type_id: TypeId,
     display: String,
     debug: String,
+    source: Option<Box<PreformattedSource>>,
     display_preferred_formatting_style: ContextFormattingStyle,
     debug_preferred_formatting_style: ContextFormattingStyle,
 }
@@ -109,6 +110,9 @@ impl PreformattedContext {
             original_type_id: report.current_context_type_id(),
             display: format!("{}", report.format_current_context()),
             debug: format!("{:?}", report.format_current_context()),
+            source: report
+                .current_context_error_source()
+                .map(PreformattedSource::new),
             display_preferred_formatting_style: report.preferred_context_formatting_style(
                 rootcause::handlers::FormattingFunction::Display,
             ),
@@ -156,6 +160,42 @@ impl PreformattedContext {
     /// [`TypeId`]: core::any::TypeId
     pub fn original_type_id(&self) -> TypeId {
         self.original_type_id
+    }
+}
+
+/// A preformatted copy of an error in the source chain of a context.
+struct PreformattedSource {
+    display: String,
+    debug: String,
+    source: Option<Box<PreformattedSource>>,
+}
+
+impl PreformattedSource {
+    fn new(error: &(dyn core::error::Error + 'static)) -> Box<Self> {
+        Box::new(Self {
+            display: format!("{error}"),
+            debug: format!("{error:?}"),
+            source: error.source().map(Self::new),
+        })
+    }
+}
+
+impl core::fmt::Display for PreformattedSource {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str(&self.display)
+    }
+}
+
+impl core::fmt::Debug for PreformattedSource {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str(&self.debug)
+    }
+}
+
+impl core::error::Error for PreformattedSource {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        let source = self.source.as_deref()?;
+        Some(source)
     }
 }
 
@@ -264,8 +304,9 @@ impl PreformattedAttachment {
 pub(crate) struct PreformattedHandler;
 
 impl ContextHandler<PreformattedContext> for PreformattedHandler {
-    fn source(_value: &PreformattedContext) -> Option<&(dyn core::error::Error + 'static)> {
-        None
+    fn source(value: &PreformattedContext) -> Option<&(dyn core::error::Error + 'static)> {
+        let source = value.source.as_deref()?;
+        Some(source)
     }
 
     fn display(

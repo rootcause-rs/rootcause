@@ -15,8 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Reports now show the source chain of errors by default, both for contexts implementing `Error` and for errors converted from `anyhow`, `eyre`, `error-stack` and boxed errors. Sources whose message is already included in the message above are skipped. Use a custom `ContextHandler` or `ContextFormatterHook` to change this [#211](https://github.com/rootcause-rs/rootcause/issues/211).
+- The heading above a source chain is now `Caused by:` [#211](https://github.com/rootcause-rs/rootcause/issues/211).
 - `DefaultReportFormatter` now populates the `AttachmentParent` argument when invoking `AttachmentFormatterHook::display`/`debug` (previously always `None`), exposing the parent report and the attachment's pre-sort index. [#163](https://github.com/rootcause-rs/rootcause/pull/163).
 - `rootcause-backtrace`, `rootcause-tracing` and `rootcause-preformat` no longer require the exact same version of `rootcause`, but accept any semver-compatible version [#209](https://github.com/rootcause-rs/rootcause/issues/209).
+
+### Fixed
+
+- `rootcause-preformat` now preserves the source chain of contexts [#211](https://github.com/rootcause-rs/rootcause/issues/211).
 
 ### Removed
 
