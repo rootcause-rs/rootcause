@@ -955,11 +955,40 @@ fn match_cargo_registry_path(path: &str) -> Option<(&str, usize)> {
     Some((crate_name, crate_start_abs))
 }
 
+/// Whether `\` separates directories in the paths of this program.
+///
+/// This is the case when running on Windows, and also when the program was
+/// cross-compiled from Windows, since the paths are those of the build machine.
+/// Elsewhere `\` can be part of a file name.
+const BACKSLASH_IS_SEPARATOR: bool = cfg!(windows) || contains_backslash(file!());
+
+const fn contains_backslash(path: &str) -> bool {
+    let mut bytes = path.as_bytes();
+    while let [first, rest @ ..] = bytes {
+        if *first == b'\\' {
+            return true;
+        }
+        bytes = rest;
+    }
+    false
+}
+
 impl FramePath {
     fn new(path: BytesOrWideString<'_>) -> Self {
-        let path_str = path.to_string();
+        Self::new_with_separators(path, BACKSLASH_IS_SEPARATOR)
+    }
 
-        if let Some((crate_name, crate_start)) = match_std_library_path(&path_str) {
+    fn new_with_separators(path: BytesOrWideString<'_>, backslash_is_separator: bool) -> Self {
+        let path_str = path.to_string();
+        // Only used for matching. The replacement has the same length, so offsets
+        // are also valid for the original path.
+        let normalized_path = if backslash_is_separator {
+            Cow::Owned(path_str.replace('\\', "/"))
+        } else {
+            Cow::Borrowed(path_str.as_str())
+        };
+
+        if let Some((crate_name, crate_start)) = match_std_library_path(&normalized_path) {
             let raw_path = path.to_str_lossy().into_owned();
             let (prefix, suffix) = (&path_str[..crate_start - 1], &path_str[crate_start..]);
 
@@ -972,7 +1001,8 @@ impl FramePath {
                 }),
                 crate_name: Some(crate_name.to_string().into()),
             }
-        } else if let Some((crate_name, crate_start)) = match_cargo_registry_path(&path_str) {
+        } else if let Some((crate_name, crate_start)) = match_cargo_registry_path(&normalized_path)
+        {
             let raw_path = path.to_str_lossy().into_owned();
             let (prefix, suffix) = (&path_str[..crate_start - 1], &path_str[crate_start..]);
 
@@ -1148,6 +1178,58 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── FramePath::new ────────────────────────────────────────────────────────
+
+    #[track_caller]
+    fn check_frame_path(path: &str, crate_name: &str, prefix: &str, suffix: &str) {
+        let frame_path =
+            FramePath::new_with_separators(BytesOrWideString::Bytes(path.as_bytes()), true);
+        assert_eq!(frame_path.raw_path, path);
+        assert_eq!(frame_path.crate_name.as_deref(), Some(crate_name));
+        let split_path = frame_path.split_path.expect("should be split");
+        assert_eq!(split_path.prefix, prefix);
+        assert_eq!(split_path.suffix, suffix);
+    }
+
+    #[test]
+    fn frame_path_windows_std() {
+        let hash = "a".repeat(40);
+        check_frame_path(
+            &format!(r"/rustc/{hash}\library\std\src\panicking.rs"),
+            "std",
+            &format!(r"/rustc/{hash}\library"),
+            r"std\src\panicking.rs",
+        );
+        check_frame_path(
+            &format!(r"/rustc/{hash}/library\core\src\option.rs"),
+            "core",
+            &format!(r"/rustc/{hash}/library"),
+            r"core\src\option.rs",
+        );
+    }
+
+    #[test]
+    fn frame_path_windows_cargo_registry() {
+        let registry = r"C:\Users\user\.cargo\registry\src\index.crates.io-6f17d22bba15001f";
+        check_frame_path(
+            &format!(r"{registry}\serde-1.0.210\src\lib.rs"),
+            "serde",
+            registry,
+            r"serde-1.0.210\src\lib.rs",
+        );
+    }
+
+    #[test]
+    fn frame_path_backslash_in_file_name() {
+        let hash = "a".repeat(40);
+        let path = format!(r"/rustc/{hash}\library\std\src\panicking.rs");
+        let frame_path =
+            FramePath::new_with_separators(BytesOrWideString::Bytes(path.as_bytes()), false);
+        assert_eq!(frame_path.raw_path, path);
+        assert_eq!(frame_path.crate_name, None);
+        assert!(frame_path.split_path.is_none());
+    }
 
     // ── match_std_library_path ────────────────────────────────────────────────
 

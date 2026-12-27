@@ -38,8 +38,6 @@ fn shown_and_omitted_frames_add_up() {
             shown_frames(&all),
             "{filter:?}"
         );
-        if filter.max_entry_count == 2 {
-            assert!(filtered.total_omitted_frames > 0);
-        }
+        assert!(filtered.total_omitted_frames > 0);
     }
 }
