@@ -1,8 +1,20 @@
-//! Source code location attachment collector.
+//! The hook that adds the source location to each report.
 //!
-//! This module provides functionality to automatically capture and attach
-//! source code location information (file, line, column) to reports when they
-//! are created.
+//! The location is an ordinary attachment of type [`Location`], so you can also
+//! read it from a report:
+//!
+//! ```
+//! use rootcause::{hooks::builtin_hooks::location::Location, prelude::*};
+//!
+//! let report: Report = report!("Connection lost");
+//! let line = line!() - 1;
+//!
+//! let location: Option<&Location> = report
+//!     .attachments()
+//!     .iter()
+//!     .find_map(|attachment| attachment.downcast_inner::<Location>());
+//! assert_eq!(location.unwrap().line, line);
+//! ```
 
 use core::fmt;
 
@@ -10,42 +22,38 @@ use rootcause_internals::handlers::{AttachmentFormattingStyle, AttachmentHandler
 
 use crate::hooks::report_creation::AttachmentCollector;
 
-/// Location in source code where a report was created.
+/// The source location where a report was created.
 ///
-/// This struct captures file and line information, typically used for
-/// debugging and error tracking.
-///
-/// # Examples
-///
-/// ```
-/// use rootcause::hooks::builtin_hooks::location::Location;
-///
-/// let loc = Location::caller();
-/// println!("Error occurred at {}:{}", loc.file, loc.line);
-/// ```
+/// The [`Display`](fmt::Display) implementation uses the format `file:line`.
+/// See the [module documentation](self) for how to get it from a report.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Location {
-    /// The source file path where the report was created.
+    /// The path of the source file, as returned by [`core::panic::Location::file`].
     pub file: &'static str,
-    /// The line number where the report was created.
+    /// The line number, starting from 1.
     pub line: u32,
 }
 
 impl Location {
-    /// Capture the caller's source code location.
+    /// Returns the location of the caller.
     ///
-    /// This function uses Rust's built-in `core::panic::Location::caller()` to
-    /// obtain the file and line number of the code that invoked it.
+    /// Like [`core::panic::Location::caller`], this returns the location of the
+    /// outermost caller if the calling functions are `#[track_caller]`.
     ///
     /// # Examples
     ///
     /// ```
     /// use rootcause::hooks::builtin_hooks::location::Location;
     ///
-    /// let loc = Location::caller();
-    /// assert!(loc.file.ends_with(".rs"));
-    /// assert!(loc.line > 0);
+    /// #[track_caller]
+    /// fn where_am_i() -> Location {
+    ///     Location::caller()
+    /// }
+    ///
+    /// let location: Location = where_am_i();
+    /// assert_eq!(location.line, line!() - 1);
     /// ```
     #[track_caller]
     pub const fn caller() -> Self {
@@ -57,33 +65,17 @@ impl Location {
     }
 }
 
-/// Implementation of [`fmt::Display`] for [`Location`]
-///
-/// Uses the formatting convetion of `filename:line`
+/// Formats the location as `file:line`.
 impl fmt::Display for Location {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}", self.file, self.line)
     }
 }
 
-/// Handler for formatting [`Location`] attachments.
+/// The handler for [`Location`] attachments, which formats them as `file:line`.
 ///
-/// This handler formats location information as `filename:line` for both
-/// [`Display`] and [`Debug`] formatting.
-///
-/// # Examples
-///
-/// ```
-/// use rootcause::{
-///     hooks::builtin_hooks::location::{Location, LocationHandler},
-///     prelude::*,
-/// };
-///
-/// let report = report!("error").attach_custom::<LocationHandler, _>(Location::caller());
-/// ```
-///
-/// [`Display`]: core::fmt::Display
-/// [`Debug`]: core::fmt::Debug
+/// The attachments have priority 20, so they come before most other attachments.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Copy, Clone)]
 pub struct LocationHandler;
 impl AttachmentHandler<Location> for LocationHandler {
@@ -104,22 +96,37 @@ impl AttachmentHandler<Location> for LocationHandler {
     }
 }
 
-/// Attachment collector for capturing source code location information.
+/// The collector that adds a [`Location`] to each report.
 ///
-/// When registered as a report creation hook, this collector automatically
-/// captures the source location where each report is created and attaches
-/// it as a [`Location`] attachment.
+/// [`Hooks::new`](crate::hooks::Hooks::new) already includes it. Adding it again
+/// would show each location twice.
+///
+/// Use it with
+/// [`Hooks::new_without_locations`](crate::hooks::Hooks::new_without_locations) to
+/// run other hooks before it. This changes the order of the attachments in the
+/// report. The formatted output still shows the location first, because of its
+/// priority.
 ///
 /// # Examples
 ///
 /// ```
-/// use rootcause::hooks::{Hooks, builtin_hooks::location::LocationHook};
+/// use rootcause::{
+///     hooks::{
+///         Hooks,
+///         builtin_hooks::location::{Location, LocationHook},
+///     },
+///     prelude::*,
+/// };
 ///
-/// // Install hooks with location collector
-/// Hooks::new()
+/// Hooks::new_without_locations()
+///     .attachment_collector(|| "version: 1.4.2")
 ///     .attachment_collector(LocationHook)
 ///     .install()
-///     .ok();
+///     .expect("hooks are already installed");
+///
+/// let report: Report = report!("Connection lost");
+/// let second = report.attachments().get(1).unwrap();
+/// assert!(second.downcast_inner::<Location>().is_some());
 /// ```
 #[derive(Copy, Clone)]
 pub struct LocationHook;

@@ -1,77 +1,32 @@
-//! Report formatting hooks for customizing the overall report structure.
+//! Hooks that change the layout of all reports.
 //!
-//! Unlike [`attachment_formatter`] and [`context_formatter`] which control
-//! individual pieces, this module controls the **entire report layout**:
-//! how errors are arranged, what sections appear, colors, borders, etc.
+//! The default is [`DefaultReportFormatter::UNICODE`]. There are also styles
+//! with colors and with only ASCII characters. For a completely different
+//! output, such as JSON or a single line, implement [`ReportFormatter`].
 //!
-//! Use this when you need:
-//! - Different output formats (JSON, plain text, HTML)
-//! - ASCII-only output for compatibility
-//! - Custom color schemes or visual styling
-//! - Integration with logging systems
-//!
-//! [`attachment_formatter`]: crate::hooks::attachment_formatter
-//! [`context_formatter`]: crate::hooks::context_formatter
-//!
-//! # Default Formatter
-//!
-//! By default, rootcause uses [`DefaultReportFormatter::UNICODE`] for Unicode
-//! box-drawing characters without ANSI colors.
-//!
-//! You can switch to other variants:
-//!
-//! ```
-//! use rootcause::{
-//!     hooks::{Hooks, builtin_hooks::report_formatter::DefaultReportFormatter},
-//!     prelude::*,
-//! };
-//!
-//! // Switch to ASCII-only output globally (affects all reports)
-//! Hooks::new()
-//!     .report_formatter(DefaultReportFormatter::ASCII)
-//!     .install()
-//!     .expect("failed to install hooks");
-//!
-//! let report = report!("database connection failed");
-//! println!("{}", report);
-//! ```
-//!
-//! # Per-Report Formatting
-//!
-//! You can also apply a formatter to a specific report without changing the
-//! global default using [`Report::format_with`]:
+//! Install a formatter with [`Hooks::report_formatter`] to use it for all
+//! reports, or pass it to [`Report::format_with`] to use it once. If a program
+//! prints reports to both a terminal and a log file, install the formatter for
+//! the terminal, and use `format_with` for the log file:
 //!
 //! ```
 //! use rootcause::{hooks::builtin_hooks::report_formatter::DefaultReportFormatter, prelude::*};
 //!
-//! let report = report!("parsing error");
+//! let report: Report = report!("Connection lost");
+//! assert!(report.to_string().contains("● Connection lost"));
 //!
-//! // This report uses the default formatter (Unicode without colors)
-//! println!("{}", report);
-//!
-//! // This uses ASCII-only for this specific report
-//! println!("{}", report.format_with(&DefaultReportFormatter::ASCII));
+//! let ascii = report.format_with(&DefaultReportFormatter::ASCII).to_string();
+//! assert!(ascii.contains("o  Connection lost"));
 //! ```
 //!
-//! This is useful when you need different output formats in different contexts,
-//! such as:
-//! - ASCII-only for log files
-//! - Full Unicode+ANSI for terminal output
-//! - Custom formatting for specific error types
+//! To change how the values of one type are formatted, use a [`context_formatter`]
+//! or an [`attachment_formatter`] instead.
 //!
-//! # Custom Formatters
-//!
-//! For complete control over report formatting, you can implement the
-//! [`ReportFormatter`] trait. See the trait documentation for details and
-//! examples of implementing custom formatters.
-//!
-//! The [`DefaultReportFormatter`] source code also serves as a comprehensive
-//! example of a full-featured formatter implementation.
-//!
-//! [`Display`]: core::fmt::Display
-//! [`Debug`]: core::fmt::Debug
+//! [`Hooks::report_formatter`]: crate::hooks::Hooks::report_formatter
 //! [`Report::format_with`]: crate::Report::format_with
 //! [`DefaultReportFormatter::UNICODE`]: crate::hooks::builtin_hooks::report_formatter::DefaultReportFormatter::UNICODE
+//! [`context_formatter`]: crate::hooks::context_formatter
+//! [`attachment_formatter`]: crate::hooks::attachment_formatter
 
 use core::fmt;
 
@@ -83,105 +38,78 @@ use crate::{
     markers::{Dynamic, Local, Uncloneable},
 };
 
-/// A hook for customizing how reports are formatted and displayed.
+/// A formatter for whole reports.
 ///
-/// This trait allows you to completely control the presentation of reports,
-/// including their structure, layout, colors, and how multiple reports in a
-/// collection are displayed together. Only one report formatter hook can be
-/// active at a time.
+/// An implementation is responsible for the complete output, including the children
+/// and attachments. The context and attachment formatter hooks only apply if it
+/// uses these methods:
+///
+/// - [`format_current_context`] and [`format_inner_with_parent`] return the text.
+/// - [`preferred_context_formatting_style`] and [`preferred_formatting_style`]
+///   return whether to use `{}` or `{:?}`, whether to show the sources, and the
+///   placement and priority of each attachment. A formatter that ignores them also
+///   shows attachments that should be hidden.
+///
+/// The source code of [`DefaultReportFormatter`] is a complete example.
+///
+/// [`format_current_context`]: ReportRef::format_current_context
+/// [`preferred_context_formatting_style`]: ReportRef::preferred_context_formatting_style
+/// [`preferred_formatting_style`]: crate::report_attachment::ReportAttachmentRef::preferred_formatting_style
+/// [`format_inner_with_parent`]: crate::report_attachment::ReportAttachmentRef::format_inner_with_parent
 ///
 /// # Examples
+///
+/// A formatter for a log file, which prints the contexts on one line and leaves out
+/// the attachments. To keep it short, it ignores the preferred styles:
 ///
 /// ```
 /// use std::fmt;
 ///
 /// use rootcause::{
 ///     ReportRef,
-///     hooks::{Hooks, report_formatter::ReportFormatter},
+///     handlers::FormattingFunction,
+///     hooks::report_formatter::ReportFormatter,
 ///     markers::{Dynamic, Local, Uncloneable},
 ///     prelude::*,
 /// };
 ///
 /// #[derive(Debug)]
-/// struct SimpleFormatter;
+/// struct SingleLine;
 ///
-/// fn format_indented(
-///     report: ReportRef<'_, Dynamic, Uncloneable, Local>,
-///     indentation: usize,
-///     formatter: &mut fmt::Formatter<'_>,
-/// ) -> fmt::Result {
-///     for _ in 0..indentation {
-///         write!(formatter, "  ")?;
-///     }
-///     writeln!(formatter, "{}:", report.format_current_context_unhooked())?;
-///     // TODO: Also format the attachments
-///     for subreport in report.children() {
-///         format_indented(subreport.into_uncloneable(), indentation + 1, formatter)?;
-///     }
-///     Ok(())
-/// }
-///
-/// impl ReportFormatter for SimpleFormatter {
+/// impl ReportFormatter for SingleLine {
 ///     fn format_reports(
 ///         &self,
 ///         reports: &[ReportRef<'_, Dynamic, Uncloneable, Local>],
-///         formatter: &mut fmt::Formatter<'_>,
-///         _function: rootcause::handlers::FormattingFunction,
-///     ) -> std::fmt::Result {
+///         f: &mut fmt::Formatter<'_>,
+///         _report_formatting_function: FormattingFunction,
+///     ) -> fmt::Result {
 ///         for (i, report) in reports.iter().enumerate() {
 ///             if i > 0 {
-///                 writeln!(formatter)?;
+///                 write!(f, "; ")?;
 ///             }
-///             format_indented(*report, 0, formatter)?;
+///             let mut line = report.format_current_context().to_string();
+///             for child in report.iter_sub_reports() {
+///                 line += &format!(": {}", child.format_current_context());
+///             }
+///             write!(f, "{}", line.replace('\n', " "))?;
 ///         }
 ///         Ok(())
 ///     }
 /// }
 ///
-/// Hooks::new()
-///     .report_formatter(SimpleFormatter)
-///     .install()
-///     .expect("failed to install hooks");
+/// let report: Report<&str> = report!("Connection lost").context("Failed to load the user");
+/// assert_eq!(
+///     report.format_with(&SingleLine).to_string(),
+///     "Failed to load the user: Connection lost"
+/// );
 /// ```
 pub trait ReportFormatter: 'static + Send + Sync + fmt::Debug {
-    /// Format multiple reports in a collection.
+    /// Formats one or more reports that do not have a common parent.
     ///
-    /// This is the primary method that controls how reports are displayed. This
-    /// includes how multiple reports at the "same level" are presented
-    /// together.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::fmt;
-    ///
-    /// use rootcause::{
-    ///     ReportRef,
-    ///     handlers::FormattingFunction,
-    ///     hooks::report_formatter::ReportFormatter,
-    ///     markers::{Dynamic, Local, Uncloneable},
-    /// };
-    ///
-    /// #[derive(Debug)]
-    /// struct CompactFormatter;
-    /// impl ReportFormatter for CompactFormatter {
-    ///     fn format_reports(
-    ///         &self,
-    ///         reports: &[ReportRef<'_, Dynamic, Uncloneable, Local>],
-    ///         f: &mut fmt::Formatter<'_>,
-    ///         _func: FormattingFunction,
-    ///     ) -> fmt::Result {
-    ///         // Format multiple reports on one line, separated by semicolons
-    ///         for (i, report) in reports.iter().enumerate() {
-    ///             if i > 0 {
-    ///                 write!(f, "; ")?;
-    ///             }
-    ///             write!(f, "{}", report.format_current_context_unhooked())?;
-    ///         }
-    ///         Ok(())
-    ///     }
-    /// }
-    /// ```
+    /// This is called with all of the reports when a
+    /// [`ReportCollection`](crate::report_collection::ReportCollection) is
+    /// formatted.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     fn format_reports(
         &self,
         reports: &[ReportRef<'_, Dynamic, Uncloneable, Local>],
@@ -189,56 +117,12 @@ pub trait ReportFormatter: 'static + Send + Sync + fmt::Debug {
         report_formatting_function: FormattingFunction,
     ) -> fmt::Result;
 
-    /// Format a single report.
+    /// Formats a single report.
     ///
-    /// This method provides a default implementation that calls
-    /// [`format_reports`](ReportFormatter::format_reports) with a
-    /// single-element slice. You typically don't need to implement this
-    /// unless you want different behavior for single reports vs. report
-    /// collections.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::fmt;
-    ///
-    /// use rootcause::{
-    ///     ReportRef,
-    ///     handlers::FormattingFunction,
-    ///     hooks::report_formatter::ReportFormatter,
-    ///     markers::{Dynamic, Local, Uncloneable},
-    /// };
-    ///
-    /// #[derive(Debug)]
-    /// struct SingleLineFormatter;
-    /// impl ReportFormatter for SingleLineFormatter {
-    ///     fn format_reports(
-    ///         &self,
-    ///         reports: &[ReportRef<'_, Dynamic, Uncloneable, Local>],
-    ///         f: &mut fmt::Formatter<'_>,
-    ///         _func: FormattingFunction,
-    ///     ) -> fmt::Result {
-    ///         // Format multiple reports with numbered list
-    ///         for (i, report) in reports.iter().enumerate() {
-    ///             write!(f, "{}. {}", i + 1, report.format_current_context_unhooked())?;
-    ///             if i < reports.len() - 1 {
-    ///                 writeln!(f)?;
-    ///             }
-    ///         }
-    ///         Ok(())
-    ///     }
-    ///
-    ///     fn format_report(
-    ///         &self,
-    ///         report: ReportRef<'_, Dynamic, Uncloneable, Local>,
-    ///         f: &mut fmt::Formatter<'_>,
-    ///         _func: FormattingFunction,
-    ///     ) -> fmt::Result {
-    ///         // Single reports get special prefix
-    ///         write!(f, "ERROR: {}", report.format_current_context_unhooked())
-    ///     }
-    /// }
-    /// ```
+    /// The default implementation calls
+    /// [`format_reports`](Self::format_reports) with one report. Override it if
+    /// a single report needs a different layout than a collection.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     fn format_report(
         &self,
         report: ReportRef<'_, Dynamic, Uncloneable, Local>,

@@ -1,55 +1,13 @@
-//! Default report formatter implementation for the rootcause error handling
-//! library.
+//! The default report formatter.
 //!
-//! This module provides [`DefaultReportFormatter`], a comprehensive and
-//! configurable report formatter that handles the visual presentation of error
-//! reports with hierarchical structures, attachments, and appendices.
+//! [`DefaultReportFormatter`] has three predefined styles. To change the details,
+//! start from one of them and set its fields. The fields use these types:
 //!
-//! The formatter supports multiple output styles:
-//! - **Unicode only** ([`DefaultReportFormatter::UNICODE`]) - Unicode
-//!   box-drawing characters without ANSI colors (the default)
-//! - **Unicode with ANSI colors** ([`DefaultReportFormatter::UNICODE_COLORS`])
-//!   - Rich visual experience for modern terminals
-//! - **ASCII-only** ([`DefaultReportFormatter::ASCII`]) - Compatible with basic
-//!   terminals and text-only outputs
-//!
-//! # Usage
-//!
-//! This formatter is the one used by default when no other formatter is
-//! installed. It is also possible to explicitly install it:
-//!
-//! ```
-//! use rootcause::hooks::{Hooks, builtin_hooks::report_formatter::DefaultReportFormatter};
-//!
-//! // Use the default Unicode configuration (no colors)
-//! Hooks::new()
-//!     .report_formatter(DefaultReportFormatter::default())
-//!     .install()
-//!     .ok();
-//!
-//! // Or use Unicode with ANSI colors for enhanced visuals
-//! Hooks::new()
-//!     .report_formatter(DefaultReportFormatter::UNICODE_COLORS)
-//!     .install()
-//!     .ok();
-//!
-//! // Or use ASCII-only for compatibility
-//! Hooks::new()
-//!     .report_formatter(DefaultReportFormatter::ASCII)
-//!     .install()
-//!     .ok();
-//! ```
-//!
-//! # Configuration Structures
-//!
-//! The formatter uses a hierarchy of configuration structures:
-//! - [`LineFormatting`] - Basic line prefix/suffix formatting
-//! - [`ItemFormatting`] - Multi-line item formatting with different rules for
-//!   first/middle/last lines
-//! - [`NodeConfig`] - Hierarchical node formatting with header and child
-//!   indentation
-//! - [`DefaultReportFormatter`] - Main configuration struct combining all
-//!   formatting options
+//! - [`LineFormatting`] is the text before and after a line.
+//! - [`ItemFormatting`] is for a value that can have several lines. It has a
+//!   [`LineFormatting`] for each position, such as the first line.
+//! - [`NodeConfig`] is for a header with other content below it. It has an
+//!   [`ItemFormatting`] for the header, and the indentation of the content.
 
 use alloc::{
     string::{String, ToString},
@@ -69,47 +27,51 @@ use crate::{
     report_attachment::ReportAttachmentRef,
 };
 
-/// The default report formatter implementation that provides comprehensive
-/// formatting for error reports with configurable styling and layout options.
+/// The formatter that is used by default, with a configurable style.
 ///
-/// This formatter supports both ASCII-only output (suitable for environments
-/// without Unicode or ANSI support) and Unicode output with ANSI color codes
-/// for enhanced visual presentation. It handles hierarchical report structures
-/// with contexts, attachments, and appendices.
+/// | Style                                          | Characters  | Colors |
+/// | ---------------------------------------------- | ----------- | ------ |
+/// | [`UNICODE`](Self::UNICODE) (the default)       | Unicode     | ❌     |
+/// | [`UNICODE_COLORS`](Self::UNICODE_COLORS)       | Unicode     | ✅     |
+/// | [`ASCII`](Self::ASCII)                         | ASCII       | ❌     |
+///
+/// The formatter does not check whether the output is a terminal, so only use
+/// [`UNICODE_COLORS`](Self::UNICODE_COLORS) if you know that the output supports
+/// colors.
 ///
 /// # Examples
 ///
-/// Basic usage with default formatting:
+/// Using colors if stderr is a terminal. Check stdout instead if you print the
+/// reports there:
+///
 /// ```
+/// use std::io::{IsTerminal, stderr};
+///
 /// use rootcause::hooks::{Hooks, builtin_hooks::report_formatter::DefaultReportFormatter};
 ///
+/// let formatter = if stderr().is_terminal() {
+///     DefaultReportFormatter::UNICODE_COLORS
+/// } else {
+///     DefaultReportFormatter::UNICODE
+/// };
 /// Hooks::new()
-///     .report_formatter(DefaultReportFormatter::default())
+///     .report_formatter(formatter)
 ///     .install()
-///     .ok();
-/// // Use with report formatting system (Unicode without colors)
+///     .expect("hooks are already installed");
 /// ```
 ///
-/// Using Unicode with ANSI colors for enhanced visuals:
-/// ```
-/// use rootcause::hooks::{Hooks, builtin_hooks::report_formatter::DefaultReportFormatter};
+/// Changing a detail of a style. The type is `#[non_exhaustive]`, so start from one
+/// of the constants:
 ///
-/// Hooks::new()
-///     .report_formatter(DefaultReportFormatter::UNICODE_COLORS)
-///     .install()
-///     .ok();
-/// // Use in modern terminals that support ANSI colors
 /// ```
+/// use rootcause::{hooks::builtin_hooks::report_formatter::DefaultReportFormatter, prelude::*};
 ///
-/// Using ASCII-only formatting for compatibility:
-/// ```
-/// use rootcause::hooks::{Hooks, builtin_hooks::report_formatter::DefaultReportFormatter};
+/// let mut formatter = DefaultReportFormatter::ASCII;
+/// formatter.report_header = "Error report:\n";
 ///
-/// Hooks::new()
-///     .report_formatter(DefaultReportFormatter::ASCII)
-///     .install()
-///     .ok();
-/// // Use in environments without Unicode/ANSI support
+/// let report: Report = report!("Connection lost");
+/// let output = report.format_with(&formatter).to_string();
+/// assert!(output.starts_with("Error report:\no  Connection lost\n"));
 /// ```
 #[derive(Debug)]
 #[non_exhaustive]
@@ -123,94 +85,94 @@ pub struct DefaultReportFormatter {
     /// Prefix applied to every line of appendix content
     pub appendix_line_prefix_always: &'static str,
 
-    /// Formatting configuration for standalone report nodes, i.e. those without
+    /// The formatting of standalone report nodes, i.e. those without
     /// siblings
     pub report_node_standalone_formatting: NodeConfig,
 
-    /// Formatting configuration for report nodes that have siblings below them
+    /// The formatting of report nodes that have siblings below them
     pub report_node_middle_formatting: NodeConfig,
 
-    /// Formatting configuration for the last report node in a sequence of more
+    /// The formatting of the last report node in a sequence of more
     /// than one sibling
     pub report_node_last_formatting: NodeConfig,
 
-    /// Formatting configuration for attachment items that output in [`Inline`]
+    /// The formatting of attachments that are shown in [`Inline`]
     /// mode and have more data below them from the same report node
     ///
     /// [`Inline`]: AttachmentFormattingPlacement::Inline
     pub attachment_inline_formatting_middle: ItemFormatting,
 
-    /// Formatting configuration for attachment items that output in [`Inline`]
-    /// mode and are the last piece of data for the report node
+    /// The formatting of attachments that are shown in [`Inline`]
+    /// mode and are the last item of the report node
     ///
     /// [`Inline`]: AttachmentFormattingPlacement::Inline
     pub attachment_inline_formatting_last: ItemFormatting,
 
-    /// Formatting configuration for attachment items that output in
+    /// The formatting of attachments that are shown in
     /// [`InlineWithHeader`] mode and have more data below them from the
     /// same report node
     ///
     /// [`InlineWithHeader`]: AttachmentFormattingPlacement::InlineWithHeader
     pub attachment_headered_formatting_middle: NodeConfig,
 
-    /// Formatting configuration for attachment items that output in
-    /// [`InlineWithHeader`] mode and are the last piece of data for the
+    /// The formatting of attachments that are shown in
+    /// [`InlineWithHeader`] mode and are the last item of the
     /// report node
     ///
     /// [`InlineWithHeader`]: AttachmentFormattingPlacement::InlineWithHeader
     pub attachment_headered_formatting_last: NodeConfig,
 
-    /// Formatting configuration for the data of the attachments that output in
+    /// The formatting of the data of attachments that are shown in
     /// [`InlineWithHeader`] mode.
     ///
     /// [`InlineWithHeader`]: AttachmentFormattingPlacement::InlineWithHeader
     pub attachment_headered_formatting_data: ItemFormatting,
 
-    /// Optional prefix text for the data of the attachments that output in
+    /// Optional prefix text for the data of attachments that are shown in
     /// [`InlineWithHeader`] mode.
     ///
     /// [`InlineWithHeader`]: AttachmentFormattingPlacement::InlineWithHeader
     pub attachment_headered_data_prefix: Option<&'static str>,
 
-    /// Optional suffix text for the data of the attachments that output in
+    /// Optional suffix text for the data of attachments that are shown in
     /// [`InlineWithHeader`] mode.
     ///
     /// [`InlineWithHeader`]: AttachmentFormattingPlacement::InlineWithHeader
     pub attachment_headered_data_suffix: Option<&'static str>,
 
     /// The formatting for the "see also" notice when this notice *is not* the
-    /// last piece of data to render for the report node.
+    /// last item of the report node.
     ///
-    /// The "see also" notice occur when an attachment item outputs in
+    /// The "see also" notice occurs when an attachment is shown in
     /// [`Appendix`] mode.
     ///
     /// [`Appendix`]: AttachmentFormattingPlacement::Appendix
     pub notice_see_also_middle_formatting: LineFormatting,
 
     /// The formatting for the "see also" notice when this notice *is* the last
-    /// piece of data to render for the report node.
+    /// item of the report node.
     ///
-    /// The "see also" notice occur when an attachment item outputs in
+    /// The "see also" notice occurs when an attachment is shown in
     /// [`Appendix`] mode.
     ///
     /// [`Appendix`]: AttachmentFormattingPlacement::Appendix
     pub notice_see_also_last_formatting: LineFormatting,
 
     /// The formatting for the `N additional opaque attachments` notice when
-    /// this notice *is not* the last piece of data to render for the report
+    /// this notice *is not* the last item of the report
     /// node.
     ///
-    /// This notice occurs when one or more attachment items output in
+    /// This notice occurs when one or more attachments are shown in
     /// [`Opaque`] mode.
     ///
     /// [`Opaque`]: AttachmentFormattingPlacement::Opaque
     pub notice_opaque_middle_formatting: LineFormatting,
 
     /// The formatting for the `N additional opaque attachments` notice when
-    /// this notice *is* the last piece of data to render for the report
+    /// this notice *is* the last item of the report
     /// node.
     ///
-    /// This notice occurs when one or more attachment items output in
+    /// This notice occurs when one or more attachments are shown in
     /// [`Opaque`] mode.
     ///
     /// [`Opaque`]: AttachmentFormattingPlacement::Opaque
@@ -223,11 +185,11 @@ pub struct DefaultReportFormatter {
     pub child_child_separator: Option<&'static str>,
 
     /// Formatting for the "Caused by:" header of a source chain when it's not the
-    /// last piece of data for the report node
+    /// last item of the report node
     pub source_chain_header_middle_formatting: NodeConfig,
 
     /// Formatting for the "Caused by:" header of a source chain when it's the
-    /// last piece of data for the report node
+    /// last item of the report node
     pub source_chain_header_last_formatting: NodeConfig,
 
     /// Formatting for individual source chain items that are not the last item
@@ -252,10 +214,10 @@ pub struct DefaultReportFormatter {
     /// Separator text inserted between multiple appendices
     pub appendix_appendix_separator: &'static str,
 
-    /// Formatting configuration for appendix headers
+    /// The formatting of appendix headers
     pub appendix_header: LineFormatting,
 
-    /// Formatting configuration for appendix body content
+    /// The formatting of appendix body content
     pub appendix_body: ItemFormatting,
 
     /// Footer text displayed after all appendices
@@ -266,25 +228,7 @@ pub struct DefaultReportFormatter {
 }
 
 impl DefaultReportFormatter {
-    /// A predefined configuration that uses only ASCII characters without ANSI
-    /// color codes.
-    ///
-    /// This configuration is suitable for environments that don't support
-    /// Unicode characters or ANSI color codes, such as basic terminals, log
-    /// files, or text-only outputs. Uses simple ASCII box-drawing
-    /// alternatives like `|-`, `o`, and `--`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::hooks::{Hooks, builtin_hooks::report_formatter::DefaultReportFormatter};
-    ///
-    /// // Use ASCII-only formatting
-    /// Hooks::new()
-    ///     .report_formatter(DefaultReportFormatter::ASCII)
-    ///     .install()
-    ///     .ok();
-    /// ```
+    /// A style that only uses ASCII characters, without colors.
     pub const ASCII: Self = Self {
         report_header: "\n",
         report_line_prefix_always: "",
@@ -386,20 +330,9 @@ impl DefaultReportFormatter {
         appendices_footer: "----------------------------------------\n",
         no_appendices_footer: "",
     };
-    /// The default formatter configuration, which is an alias for
-    /// [`UNICODE`](Self::UNICODE).
-    ///
-    /// This provides Unicode box-drawing characters without ANSI colors,
-    /// offering a good balance between visual clarity and compatibility.
+    /// The default style, which is [`UNICODE`](Self::UNICODE).
     pub const DEFAULT: Self = Self::UNICODE;
-    /// A predefined configuration that uses Unicode box-drawing characters
-    /// without ANSI color codes.
-    ///
-    /// This is the default configuration. It provides clear visual hierarchy
-    /// using Unicode box-drawing characters (like `├`, `╰`, `│`) without ANSI
-    /// colors, making it suitable for environments that support Unicode but
-    /// where colored output may not be desired (such as log files or CI
-    /// environments).
+    /// A style that uses Unicode characters, without colors.
     pub const UNICODE: Self = Self {
         report_header: "\n",
         report_line_prefix_always: " ",
@@ -501,13 +434,8 @@ impl DefaultReportFormatter {
         appendices_footer: "\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n",
         no_appendices_footer: "",
     };
-    /// A predefined configuration that uses Unicode box-drawing characters with
-    /// ANSI color codes.
-    ///
-    /// This configuration provides the richest visual experience with Unicode
-    /// box-drawing characters (like `├`, `╰`, `│`) and ANSI color codes for
-    /// enhanced readability. Suitable for modern terminals and development
-    /// environments.
+    /// A style that uses Unicode characters and ANSI escape codes for bold,
+    /// bright and underlined text.
     pub const UNICODE_COLORS: Self = Self {
         report_header: "\n",
         report_line_prefix_always: " ",
@@ -617,116 +545,63 @@ impl Default for DefaultReportFormatter {
     }
 }
 
-/// Configuration for formatting individual lines with prefix and suffix text.
-///
-/// This is the fundamental building block for all report formatting, allowing
-/// each line to be decorated with consistent prefix and suffix strings that
-/// can include tree characters, ANSI color codes, or other visual elements.
-///
-/// # Examples
-///
-/// Creating line formatting with tree characters:
-/// ```
-/// use rootcause::hooks::builtin_hooks::report_formatter::LineFormatting;
-///
-/// let formatting = LineFormatting::new("├─ ", "\n");
-/// // This will format lines as: "├─ content\n"
-/// ```
-///
-/// Creating line formatting with ANSI colors:
-/// ```
-/// use rootcause::hooks::builtin_hooks::report_formatter::LineFormatting;
-///
-/// let formatting = LineFormatting::new("\x1b[31m● ", "\x1b[0m\n");
-/// // This will format lines as: "\x1b[31m● content\x1b[0m\n" (red bullet)
-/// ```
+/// The text that is added before and after a line.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Copy, Clone, Debug)]
 pub struct LineFormatting {
-    /// Text prefix prepended to the beginning of each line
+    /// The text before the line.
     pub prefix: &'static str,
-    /// Text suffix appended to the end of each line
+    /// The text after the line. This has to include the line break.
     pub suffix: &'static str,
 }
 
 impl LineFormatting {
-    /// Creates a new line formatting configuration with the specified prefix
-    /// and suffix.
-    ///
-    /// # Arguments
-    ///
-    /// * `prefix` - Text to prepend to each formatted line
-    /// * `suffix` - Text to append to each formatted line
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::hooks::builtin_hooks::report_formatter::LineFormatting;
-    ///
-    /// let formatting = LineFormatting::new("→ ", "\n");
-    /// ```
+    /// Creates a [`LineFormatting`] from a prefix and a suffix.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub const fn new(prefix: &'static str, suffix: &'static str) -> Self {
         Self { prefix, suffix }
     }
 }
-/// Configuration for formatting items that may span multiple lines, with
-/// different formatting rules based on the line's position within the item.
+/// The formatting of a value that can have more than one line.
 ///
-/// This allows for sophisticated formatting where the first, middle, and last
-/// lines of multi-line content can have different prefixes and suffixes,
-/// enabling tree-like structures and visual connection between related lines.
+/// The first, middle and last lines can have different prefixes, for example to
+/// draw a line along the left side of the value.
 ///
 /// # Examples
 ///
-/// Creating formatting for a tree structure:
 /// ```
-/// use rootcause::hooks::builtin_hooks::report_formatter::ItemFormatting;
+/// use rootcause::{
+///     hooks::builtin_hooks::report_formatter::{DefaultReportFormatter, ItemFormatting},
+///     prelude::*,
+/// };
 ///
-/// let formatting = ItemFormatting::new(
-///     ("● ", "\n"), // single line: "● content\n"
-///     ("┌ ", "\n"), // first line:  "┌ first line\n"
-///     ("│ ", "\n"), // middle line: "│ middle line\n"
-///     ("└ ", "\n"), // last line:   "└ last line\n"
+/// let mut formatter = DefaultReportFormatter::UNICODE;
+/// formatter.attachment_inline_formatting_last = ItemFormatting::new(
+///     ("- ", "\n"), // the only line
+///     ("┌ ", "\n"), // the first line
+///     ("│ ", "\n"), // the lines in the middle
+///     ("└ ", "\n"), // the last line
 /// );
+///
+/// let report: Report = report!("Invalid config").attach("[server]\nhost = 1\nport = 2");
+/// let output = report.format_with(&formatter).to_string();
+/// assert!(output.ends_with(" ┌ [server]\n │ host = 1\n └ port = 2\n"));
 /// ```
 #[derive(Copy, Clone, Debug)]
 pub struct ItemFormatting {
-    /// Formatting applied when the item consists of only one line
+    /// Used if the value has only one line.
     pub standalone_line: LineFormatting,
-    /// Formatting applied to the first line of a multi-line item
+    /// Used for the first line if there is more than one.
     pub first_line: LineFormatting,
-    /// Formatting applied to middle lines of a multi-line item
+    /// Used for the lines between the first and the last.
     pub middle_line: LineFormatting,
-    /// Formatting applied to the last line of a multi-line item
+    /// Used for the last line if there is more than one.
     pub last_line: LineFormatting,
 }
 
 impl ItemFormatting {
-    /// Creates a new item formatting configuration with line-specific
-    /// formatting rules.
-    ///
-    /// # Arguments
-    ///
-    /// * `standalone_line` - Prefix and suffix for single-line items: `(prefix,
-    ///   suffix)`
-    /// * `first_line` - Prefix and suffix for the first line of multi-line
-    ///   items: `(prefix, suffix)`
-    /// * `middle_line` - Prefix and suffix for middle lines of multi-line
-    ///   items: `(prefix, suffix)`
-    /// * `last_line` - Prefix and suffix for the last line of multi-line items:
-    ///   `(prefix, suffix)`
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::hooks::builtin_hooks::report_formatter::ItemFormatting;
-    ///
-    /// let formatting = ItemFormatting::new(
-    ///     ("■ ", "\n"), // standalone: "■ content\n"
-    ///     ("┌ ", "\n"), // first:      "┌ first line\n"
-    ///     ("│ ", "\n"), // middle:     "│ middle line\n"
-    ///     ("└ ", "\n"), // last:       "└ last line\n"
-    /// );
-    /// ```
+    /// Creates an [`ItemFormatting`]. Each argument is a prefix and a suffix.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub const fn new(
         standalone_line: (&'static str, &'static str),
         first_line: (&'static str, &'static str),
@@ -742,65 +617,25 @@ impl ItemFormatting {
     }
 }
 
-/// Configuration for formatting hierarchical nodes that contain both header
-/// content and child elements with specific indentation.
+/// The formatting of a header that has other content below it.
 ///
-/// A node represents a hierarchical element in the report structure, such as a
-/// context or a headered attachment, that has both a header line and potential
-/// child content that needs to be indented relative to the header.
-///
-/// # Examples
-///
-/// Creating a node configuration with tree-like formatting:
-/// ```
-/// use rootcause::hooks::builtin_hooks::report_formatter::{ItemFormatting, NodeConfig};
-///
-/// let config = NodeConfig::new(
-///     ("● ", "\n"),  // standalone header
-///     ("├─ ", "\n"), // first line of multi-line header
-///     ("│  ", "\n"), // middle lines of multi-line header
-///     ("╰─ ", "\n"), // last line of multi-line header
-///     "   ",         // prefix for child content
-/// );
-/// ```
+/// This is used for contexts, for attachments that have a header, and for the
+/// "Caused by:" header of the sources.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Copy, Clone, Debug)]
 pub struct NodeConfig {
-    /// Formatting configuration for the node's header content
+    /// The formatting of the header.
     pub header: ItemFormatting,
-    /// Text prefix applied to all child content lines for proper indentation
+    /// The text that is added before each line of the content below the header.
     pub prefix_children: &'static str,
 }
 
 impl NodeConfig {
-    /// Creates a new node configuration with header formatting and child
-    /// indentation.
+    /// Creates a [`NodeConfig`].
     ///
-    /// # Arguments
-    ///
-    /// * `standalone_line` - Prefix and suffix for single-line headers:
-    ///   `(prefix, suffix)`
-    /// * `first_line` - Prefix and suffix for the first line of multi-line
-    ///   headers: `(prefix, suffix)`
-    /// * `middle_line` - Prefix and suffix for middle lines of multi-line
-    ///   headers: `(prefix, suffix)`
-    /// * `last_line` - Prefix and suffix for the last line of multi-line
-    ///   headers: `(prefix, suffix)`
-    /// * `prefix_children` - Text prefix applied to all child content for
-    ///   proper indentation
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::hooks::builtin_hooks::report_formatter::NodeConfig;
-    ///
-    /// let config = NodeConfig::new(
-    ///     ("◆ ", "\n"), // standalone header
-    ///     ("◆ ", "\n"), // first line of a multi-line header
-    ///     ("│ ", "\n"), // middle lines of multi-line header
-    ///     ("╰ ", "\n"), // last line of multi-line header
-    ///     "  ",         // indent for children
-    /// );
-    /// ```
+    /// The first four arguments are the prefixes and suffixes of the header, as in
+    /// [`ItemFormatting::new`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub const fn new(
         standalone_line: (&'static str, &'static str),
         first_line: (&'static str, &'static str),

@@ -1,144 +1,33 @@
-//! Report creation hooks for automatic report modification.
+//! Hooks that run when a report is created.
 //!
-//! This module provides hooks that run automatically when errors are created,
-//! allowing you to attach metadata or modify reports without changing the code
-//! that creates the errors.
+//! There are two kinds:
 //!
-//! **Note:** Hooks affect ALL errors globally. If you only need to attach data
-//! to a specific error, use [`.attach()`](crate::Report::attach) directly
-//! instead of hooks.
+//! - An [`AttachmentCollector`] adds the same kind of attachment to every report. A
+//!   closure is often enough. Add it with [`Hooks::attachment_collector`].
+//! - A [`ReportCreationHook`] can inspect and modify the report, for example to
+//!   only add an attachment to some types of errors. It can also count or log
+//!   new reports. Add it with [`Hooks::report_creation_hook`].
 //!
-//! # Hook Types (use in order of complexity)
+//! [`context`] creates a new report, so a collector adds its attachment to each
+//! context. To add an attachment only once, use a [`ReportCreationHook`] that
+//! checks that the report has no [`children`].
 //!
-//! 1. **Closures** - Simplest: Just return a value to attach
+//! A hook sees the context, the children, the attachments that were passed to
+//! [`Report::from_parts`], and the attachments from the hooks that were added
+//! earlier. Attachments that are added with [`attach`] come later, so the hooks do
+//! not see them.
 //!
-//!    ```
-//!    # use rootcause::hooks::Hooks;
-//!    Hooks::new().attachment_collector(|| "some data")
-//!    # ;
-//!    ```
+//! The hooks run every time an error is converted to a report, even if the
+//! report is never printed, so avoid slow operations in them. A hook that
+//! always creates a report causes infinite recursion, because the new report
+//! runs the hooks again.
 //!
-//! 2. **[`AttachmentCollector`]** - Simple: Collect and attach specific data
-//!    automatically to every error. Use when you always want to attach the same
-//!    type of information.
-//!
-//! 3. **[`ReportCreationHook`]** - Advanced: Full access to the report for
-//!    conditional logic. Use when you need to inspect the error type or context
-//!    before deciding what to attach.
-//!
-//! # Examples
-//!
-//! ## Simple: Using a Closure
-//!
-//! The easiest way to attach data to all errors:
-//!
-//! ```
-//! use rootcause::hooks::Hooks;
-//!
-//! // Attach a request ID to every error
-//! Hooks::new()
-//!     .attachment_collector(|| format!("Request ID: {}", get_request_id()))
-//!     .install()
-//!     .expect("failed to install hooks");
-//!
-//! fn get_request_id() -> u64 {
-//!     42
-//! }
-//! ```
-//!
-//! ## Medium: Custom Attachment Collector
-//!
-//! When you need to attach structured data or use a custom handler, implement
-//! [`AttachmentCollector`]:
-//!
-//! ```
-//! use rootcause::{
-//!     hooks::{Hooks, report_creation::AttachmentCollector},
-//!     prelude::*,
-//! };
-//!
-//! // Simulates data from an external system monitoring crate
-//! #[derive(Debug)]
-//! struct SystemLoad {
-//!     cpu_percent: f32,
-//!     memory_used_mb: u64,
-//! }
-//!
-//! fn get_system_load() -> SystemLoad {
-//!     // In real code, this would call an external crate like `sysinfo`
-//!     SystemLoad {
-//!         cpu_percent: 45.2,
-//!         memory_used_mb: 2048,
-//!     }
-//! }
-//!
-//! struct SystemLoadCollector;
-//!
-//! impl AttachmentCollector<SystemLoad> for SystemLoadCollector {
-//!     type Handler = handlers::Debug;
-//!
-//!     fn collect(&self) -> SystemLoad {
-//!         get_system_load()
-//!     }
-//! }
-//!
-//! Hooks::new()
-//!     .attachment_collector(SystemLoadCollector)
-//!     .install()
-//!     .expect("failed to install hooks");
-//! ```
-//!
-//! ## Advanced: Custom Report Creation Hook
-//!
-//! When you need conditional logic based on the error type, implement
-//! [`ReportCreationHook`]:
-//!
-//! ```
-//! use rootcause::{
-//!     ReportMut,
-//!     hooks::{Hooks, report_creation::ReportCreationHook},
-//!     markers::{Dynamic, Local, SendSync},
-//!     prelude::*,
-//! };
-//!
-//! // Hook that adds retry hints only for retryable I/O errors
-//! struct RetryHintHook;
-//!
-//! impl ReportCreationHook for RetryHintHook {
-//!     fn on_local_creation(&self, mut report: ReportMut<'_, Dynamic, Local>) {
-//!         // Only attach hint for I/O errors where retry might help
-//!         if let Some(io_err) = report.downcast_current_context::<std::io::Error>() {
-//!             if matches!(
-//!                 io_err.kind(),
-//!                 std::io::ErrorKind::TimedOut | std::io::ErrorKind::ConnectionRefused
-//!             ) {
-//!                 report
-//!                     .attachments_mut()
-//!                     .push(report_attachment!("Retry may succeed").into());
-//!             }
-//!         }
-//!     }
-//!
-//!     fn on_sendsync_creation(&self, mut report: ReportMut<'_, Dynamic, SendSync>) {
-//!         // Same logic for Send+Sync errors
-//!         if let Some(io_err) = report.downcast_current_context::<std::io::Error>() {
-//!             if matches!(
-//!                 io_err.kind(),
-//!                 std::io::ErrorKind::TimedOut | std::io::ErrorKind::ConnectionRefused
-//!             ) {
-//!                 report
-//!                     .attachments_mut()
-//!                     .push(report_attachment!("Retry may succeed").into());
-//!             }
-//!         }
-//!     }
-//! }
-//!
-//! Hooks::new()
-//!     .report_creation_hook(RetryHintHook)
-//!     .install()
-//!     .expect("failed to install hooks");
-//! ```
+//! [`Hooks::attachment_collector`]: crate::hooks::Hooks::attachment_collector
+//! [`Hooks::report_creation_hook`]: crate::hooks::Hooks::report_creation_hook
+//! [`context`]: crate::Report::context
+//! [`children`]: ReportMut::children
+//! [`Report::from_parts`]: crate::Report::from_parts
+//! [`attach`]: crate::Report::attach
 
 use alloc::boxed::Box;
 use core::fmt;
@@ -165,101 +54,66 @@ pub(crate) trait StoredReportCreationHook: 'static + Send + Sync + core::fmt::De
     fn on_sendsync_creation(&self, report: ReportMut<'_, Dynamic, SendSync>);
 }
 
-/// A hook that is called whenever a report is created.
+/// A hook that can inspect and modify every new report.
 ///
-/// Report creation hooks provide a way to automatically modify or enhance
-/// reports as they are being created, without requiring changes to the code
-/// that creates the reports. This is useful for adding consistent metadata,
-/// logging, or performing other side effects.
-///
-/// If you only need to add attachments, then consider using an
-/// [`AttachmentCollector`] instead, as it gives you an easier to use API
-/// for this use case.
+/// There is one method for each thread safety marker. They often do the same
+/// thing, so the example uses a generic function for both. Both are
+/// `#[track_caller]`, so [`Location::caller`](core::panic::Location::caller)
+/// returns the location where the report was created.
 ///
 /// # Examples
 ///
 /// ```
+/// use std::io;
+///
 /// use rootcause::{
 ///     ReportMut,
 ///     hooks::{Hooks, report_creation::ReportCreationHook},
-///     markers::{Dynamic, Local, SendSync},
+///     markers::{Dynamic, Local, ObjectMarkerFor, SendSync},
 ///     prelude::*,
 /// };
 ///
-/// struct LoggingHook;
+/// struct RetryHint;
 ///
-/// impl ReportCreationHook for LoggingHook {
-///     fn on_local_creation(&self, mut report: ReportMut<'_, Dynamic, Local>) {
-///         println!("Local report created: {}", report);
-///         let attachment = report_attachment!("Logged by LoggingHook");
-///         report.attachments_mut().push(attachment.into());
-///     }
-///
-///     fn on_sendsync_creation(&self, mut report: ReportMut<'_, Dynamic, SendSync>) {
-///         println!("SendSync report created: {}", report);
-///         let attachment = report_attachment!("Logged by LoggingHook");
-///         report.attachments_mut().push(attachment.into());
+/// fn add_hint<T>(mut report: ReportMut<'_, Dynamic, T>)
+/// where
+///     &'static str: ObjectMarkerFor<T>,
+/// {
+///     let error: Option<&io::Error> = report.downcast_current_context();
+///     if error.is_some_and(|error| error.kind() == io::ErrorKind::TimedOut) {
+///         report.attach("hint: try again later");
 ///     }
 /// }
 ///
-/// // Install the hook globally
+/// impl ReportCreationHook for RetryHint {
+///     fn on_local_creation(&self, report: ReportMut<'_, Dynamic, Local>) {
+///         add_hint(report);
+///     }
+///
+///     fn on_sendsync_creation(&self, report: ReportMut<'_, Dynamic, SendSync>) {
+///         add_hint(report);
+///     }
+/// }
+///
 /// Hooks::new()
-///     .report_creation_hook(LoggingHook)
+///     .report_creation_hook(RetryHint)
 ///     .install()
-///     .expect("failed to install hooks");
+///     .expect("hooks are already installed");
+///
+/// let timeout: Report<io::Error> = report!(io::Error::from(io::ErrorKind::TimedOut));
+/// assert!(timeout.to_string().contains("hint: try again later"));
+///
+/// let not_found: Report<io::Error> = report!(io::Error::from(io::ErrorKind::NotFound));
+/// assert!(!not_found.to_string().contains("hint"));
 /// ```
 pub trait ReportCreationHook: 'static + Send + Sync {
     /// Called when a [`Local`] report is created.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     ReportMut,
-    ///     hooks::report_creation::ReportCreationHook,
-    ///     markers::{Dynamic, Local, SendSync},
-    ///     report_attachment,
-    /// };
-    ///
-    /// struct ThreadInfoHook;
-    /// impl ReportCreationHook for ThreadInfoHook {
-    ///     fn on_local_creation(&self, mut report: ReportMut<'_, Dynamic, Local>) {
-    ///         let thread_id = format!("Thread: {:?}", std::thread::current().id());
-    ///         report
-    ///             .attachments_mut()
-    ///             .push(report_attachment!(thread_id).into());
-    ///     }
-    ///
-    ///     fn on_sendsync_creation(&self, _report: ReportMut<'_, Dynamic, SendSync>) {}
-    /// }
-    /// ```
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn on_local_creation(&self, report: ReportMut<'_, Dynamic, Local>);
 
     /// Called when a [`SendSync`] report is created.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     ReportMut,
-    ///     hooks::report_creation::ReportCreationHook,
-    ///     markers::{Dynamic, Local, SendSync},
-    ///     report_attachment,
-    /// };
-    ///
-    /// struct ProcessInfoHook;
-    /// impl ReportCreationHook for ProcessInfoHook {
-    ///     fn on_local_creation(&self, _report: ReportMut<'_, Dynamic, Local>) {}
-    ///
-    ///     fn on_sendsync_creation(&self, mut report: ReportMut<'_, Dynamic, SendSync>) {
-    ///         let process_id = format!("Process ID: {}", std::process::id());
-    ///         report
-    ///             .attachments_mut()
-    ///             .push(report_attachment!(process_id).into());
-    ///     }
-    /// }
-    /// ```
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn on_sendsync_creation(&self, report: ReportMut<'_, Dynamic, SendSync>);
 }
@@ -354,36 +208,18 @@ where
     hook
 }
 
-/// A hook that collects data to be automatically attached to reports when they
-/// are created.
+/// A hook that adds an attachment to every new report.
 ///
-/// Attachment collector hooks provide a specialized way to automatically
-/// collect and attach specific types of data to all reports. Unlike
-/// [`ReportCreationHook`], which provides full access to the report, attachment
-/// collectors are focused solely on gathering data to be attached.
+/// This is implemented for closures that return a value which implements
+/// [`Display`](core::fmt::Display) and [`Debug`](core::fmt::Debug). See
+/// [`Hooks::attachment_collector`] for an example. Implement the trait yourself to
+/// use a handler other than [`handlers::Display`].
 ///
-/// # Automatic Implementation
-///
-/// This trait is automatically implemented for any closure that returns a value
-/// implementing [`Display`] and [`Debug`], using [`handlers::Display`] as the
-/// handler:
-///
-/// [`Display`]: core::fmt::Display
-/// [`Debug`]: core::fmt::Debug
-///
-/// ```
-/// use rootcause::hooks::Hooks;
-///
-/// // This closure automatically implements AttachmentCollector<String>
-/// Hooks::new()
-///     .attachment_collector(|| "timestamp".to_string())
-///     .install()
-///     .expect("failed to install hooks");
-/// ```
+/// [`Hooks::attachment_collector`]: crate::hooks::Hooks::attachment_collector
 ///
 /// # Examples
 ///
-/// ## Custom Collector Implementation
+/// A type that only implements [`Debug`](core::fmt::Debug):
 ///
 /// ```
 /// use rootcause::{
@@ -391,72 +227,40 @@ where
 ///     prelude::*,
 /// };
 ///
-/// struct SystemInfoCollector;
+/// #[derive(Debug)]
+/// struct Load {
+///     active_requests: u32,
+/// }
 ///
-/// impl AttachmentCollector<String> for SystemInfoCollector {
-///     type Handler = handlers::Display;
+/// struct LoadCollector;
 ///
-///     fn collect(&self) -> String {
-///         format!(
-///             "OS: {}, Arch: {}",
-///             std::env::consts::OS,
-///             std::env::consts::ARCH
-///         )
+/// impl AttachmentCollector<Load> for LoadCollector {
+///     type Handler = handlers::Debug;
+///
+///     fn collect(&self) -> Load {
+///         Load { active_requests: 17 }
 ///     }
 /// }
 ///
-/// // Install the collector globally
 /// Hooks::new()
-///     .attachment_collector(SystemInfoCollector)
+///     .attachment_collector(LoadCollector)
 ///     .install()
-///     .expect("failed to install hooks");
-/// ```
+///     .expect("hooks are already installed");
 ///
-/// ## Using a Closure
-///
-/// ```
-/// use rootcause::hooks::Hooks;
-///
-/// // Install a closure that collects the current working directory
-/// Hooks::new()
-///     .attachment_collector(|| {
-///         std::env::current_dir()
-///             .map(|p| p.display().to_string())
-///             .unwrap_or_else(|_| "unknown".to_string())
-///     })
-///     .install()
-///     .expect("failed to install hooks");
+/// let report: Report = report!("Connection lost");
+/// assert!(format!("{report:?}").contains("Load { active_requests: 17 }"));
 /// ```
 pub trait AttachmentCollector<A>: 'static + Send + Sync {
-    /// The handler type used to format the collected data.
+    /// The handler that formats the attachment.
     type Handler: AttachmentHandler<A>;
 
-    /// Collects the data to be attached to a report.
+    /// Returns the value to attach. Called once for each new report.
     ///
-    /// This method is called once for each report creation and should return
-    /// the data that will be attached to the report. The data will be formatted
-    /// using the associated [`Handler`](Self::Handler) type.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::time::SystemTime;
-    ///
-    /// use rootcause::hooks::report_creation::AttachmentCollector;
-    ///
-    /// struct TimestampCollector;
-    /// impl AttachmentCollector<String> for TimestampCollector {
-    ///     type Handler = rootcause::handlers::Display;
-    ///
-    ///     fn collect(&self) -> String {
-    ///         // Collect current timestamp to attach to reports
-    ///         match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
-    ///             Ok(duration) => format!("Timestamp: {}s", duration.as_secs()),
-    ///             Err(_) => "Timestamp: unknown".to_string(),
-    ///         }
-    ///     }
-    /// }
-    /// ```
+    /// This is `#[track_caller]`, so
+    /// [`Location::caller`](core::panic::Location::caller) returns the location
+    /// where the report was created. This does not work in a closure, so
+    /// implement the trait if you need the location.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn collect(&self) -> A;
 }
