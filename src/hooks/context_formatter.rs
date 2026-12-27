@@ -1,116 +1,19 @@
-//! Context formatting hooks for customizing how error messages are displayed.
+//! Hooks that change how contexts of a type are formatted.
 //!
-//! Control how the main error type in each report appears:
-//! - Custom error descriptions for your types
-//! - Better Display output for Debug-only types
-//! - Simplify noisy or complex error messages
-//! - Hide sensitive details while keeping useful information
+//! A [`ContextFormatterHook`] applies to all contexts of one type, in all reports.
+//! This is useful for types from other crates, for example to shorten a long
+//! message, or to give a message to a type that only implements
+//! [`Debug`](core::fmt::Debug).
 //!
-//! By installing hooks for specific error types, you can customize how they
-//! appear in reports without changing the error type itself.
+//! The hook applies to every context in the tree, and not only to the one at the
+//! root. It does not apply to errors that are only available through
+//! [`Error::source`](core::error::Error::source).
 //!
-//! > **Note:** Hooks format a type globally across ALL errors. To control
-//! > formatting for a single context, use [`context_custom()`] with a handler
-//! > instead (see [`examples/custom_handler.rs`]).
+//! To change a single context, use [`context_custom`] with a
+//! [handler](crate::handlers) instead. If there is both a handler and a hook, the
+//! hook is used.
 //!
-//! [`context_custom()`]: crate::Report::context_custom
-//! [`examples/custom_handler.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/custom_handler.rs
-//!
-//! # Key Components
-//!
-//! - [`ContextFormatterHook`] - Trait for implementing custom context
-//!   formatting
-//!
-//! # Examples
-//!
-//! ## Custom formatting for your own types
-//!
-//! ```
-//! use core::fmt;
-//!
-//! use rootcause::{
-//!     ReportRef,
-//!     hooks::{Hooks, context_formatter::ContextFormatterHook},
-//!     markers::{Local, Uncloneable},
-//! };
-//!
-//! struct DatabaseError {
-//!     table: String,
-//!     operation: String,
-//!     details: String,
-//! }
-//!
-//! struct DatabaseErrorFormatter;
-//!
-//! impl ContextFormatterHook<DatabaseError> for DatabaseErrorFormatter {
-//!     fn display(
-//!         &self,
-//!         report: ReportRef<'_, DatabaseError, Uncloneable, Local>,
-//!         f: &mut fmt::Formatter<'_>,
-//!     ) -> fmt::Result {
-//!         let err = report.current_context();
-//!         write!(
-//!             f,
-//!             "Database {} failed on table '{}': {}",
-//!             err.operation, err.table, err.details
-//!         )
-//!     }
-//! }
-//!
-//! // Install the custom formatter globally
-//! Hooks::new()
-//!     .context_formatter::<DatabaseError, _>(DatabaseErrorFormatter)
-//!     .install()
-//!     .expect("failed to install hooks");
-//! ```
-//!
-//! ## Simplifying complex or Debug-only types
-//!
-//! When using types that only implement [`Debug`](core::fmt::Debug) (not
-//! [`Display`](core::fmt::Display)), reports show "Context of type `TypeName`"
-//! by default (see [`crate::handlers::Debug`]). Use a context formatter to
-//! provide simplified, user-friendly output:
-//!
-//! ```
-//! use core::fmt;
-//!
-//! use rootcause::{
-//!     ReportRef,
-//!     hooks::{Hooks, context_formatter::ContextFormatterHook},
-//!     markers::{Local, Uncloneable},
-//!     prelude::*,
-//! };
-//!
-//! // External type you can't modify (only has Debug, not Display)
-//! #[derive(Debug)]
-//! struct InternalState {
-//!     connection_count: usize,
-//!     pending_requests: usize,
-//! }
-//!
-//! struct InternalStateFormatter;
-//!
-//! impl ContextFormatterHook<InternalState> for InternalStateFormatter {
-//!     fn display(
-//!         &self,
-//!         report: ReportRef<'_, InternalState, Uncloneable, Local>,
-//!         f: &mut fmt::Formatter<'_>,
-//!     ) -> fmt::Result {
-//!         let state = report.current_context();
-//!         write!(
-//!             f,
-//!             "System overloaded: {} connections, {} pending",
-//!             state.connection_count, state.pending_requests
-//!         )
-//!     }
-//! }
-//!
-//! // Without this hook, would show "Context of type `InternalState`"
-//! Hooks::new()
-//!     .context_formatter::<InternalState, _>(InternalStateFormatter)
-//!     .install()
-//!     .expect("failed to install hooks");
-//! ```
+//! [`context_custom`]: crate::Report::context_custom
 
 use alloc::{boxed::Box, fmt};
 use core::{any::TypeId, marker::PhantomData};
@@ -239,99 +142,70 @@ trait StoredHook: 'static + Send + Sync + core::fmt::Debug {
     ) -> ContextFormattingStyle;
 }
 
-/// Trait for customizing how contexts of a specific type are formatted in error
-/// reports.
+/// A hook that changes how contexts of type `C` are formatted.
 ///
-/// This trait allows you to override the default formatting behavior for
-/// contexts (the main error types) of type `C`. You can customize both Display
-/// and Debug formatting, and specify preferred formatting styles.
+/// All methods are optional. A method that you do not implement uses the handler of
+/// the context.
 ///
-/// # Type Parameters
+/// A report that is formatted with `{}` normally calls [`display`](Self::display),
+/// and `{:?}` calls [`debug`](Self::debug). Implement
+/// [`preferred_context_formatting_style`](Self::preferred_context_formatting_style)
+/// to choose the method yourself.
 ///
-/// * `C` - The context type that this formatter handles
-///
-/// # Default Implementations
-///
-/// All methods have default implementations that delegate to the unhooked
-/// formatting, so you only need to implement the methods for the formatting you
-/// want to customize.
+/// The methods get the whole report, so the message can also include attachments or
+/// children. To include the original message, use
+/// [`format_current_context_unhooked`](ReportRef::format_current_context_unhooked).
+/// Formatting the report, or using
+/// [`format_current_context`](ReportRef::format_current_context), would call the
+/// same hook again, which causes infinite recursion.
 ///
 /// # Examples
 ///
-/// Custom Display formatting for a business logic error:
 /// ```
-/// use core::fmt;
+/// use std::fmt;
 ///
 /// use rootcause::{
 ///     ReportRef,
-///     hooks::context_formatter::ContextFormatterHook,
+///     hooks::{Hooks, context_formatter::ContextFormatterHook},
 ///     markers::{Local, Uncloneable},
+///     prelude::*,
 /// };
 ///
-/// struct ValidationError {
-///     field: String,
-///     rule: String,
-///     value: String,
+/// // Imagine that this type is from another crate
+/// #[derive(Debug)]
+/// struct PoolState {
+///     connections: usize,
+///     waiting: usize,
 /// }
 ///
-/// struct ValidationErrorFormatter;
+/// struct PoolStateFormatter;
 ///
-/// impl ContextFormatterHook<ValidationError> for ValidationErrorFormatter {
+/// impl ContextFormatterHook<PoolState> for PoolStateFormatter {
 ///     fn display(
 ///         &self,
-///         report: ReportRef<'_, ValidationError, Uncloneable, Local>,
+///         report: ReportRef<'_, PoolState, Uncloneable, Local>,
 ///         f: &mut fmt::Formatter<'_>,
 ///     ) -> fmt::Result {
-///         let err = report.current_context();
-///         write!(
-///             f,
-///             "Validation failed for field '{}': value '{}' violates rule '{}'",
-///             err.field, err.value, err.rule
-///         )
+///         let state: &PoolState = report.current_context();
+///         write!(f, "All {} connections are in use", state.connections)
 ///     }
 /// }
+///
+/// let report: Report<PoolState> = report!(PoolState {
+///     connections: 10,
+///     waiting: 3,
+/// });
+/// assert!(report.to_string().contains("Context of type"));
+///
+/// Hooks::new()
+///     .context_formatter::<PoolState, _>(PoolStateFormatter)
+///     .install()
+///     .expect("hooks are already installed");
+/// assert!(report.to_string().contains("All 10 connections are in use"));
 /// ```
 pub trait ContextFormatterHook<C>: 'static + Send + Sync {
-    /// Formats the context using Display formatting.
-    ///
-    /// This method is called when the context needs to be displayed in a
-    /// user-friendly format. The default implementation delegates to the
-    /// context's unhooked Display formatting.
-    ///
-    /// # Arguments
-    ///
-    /// * `report` - Reference to the report containing the context to format
-    /// * `formatter` - The formatter to write output to
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use core::fmt;
-    ///
-    /// use rootcause::{
-    ///     ReportRef,
-    ///     hooks::context_formatter::ContextFormatterHook,
-    ///     markers::{Local, Uncloneable},
-    /// };
-    ///
-    /// struct HttpError {
-    ///     status: u16,
-    ///     message: String,
-    /// }
-    ///
-    /// struct HttpErrorFormatter;
-    ///
-    /// impl ContextFormatterHook<HttpError> for HttpErrorFormatter {
-    ///     fn display(
-    ///         &self,
-    ///         report: ReportRef<'_, HttpError, Uncloneable, Local>,
-    ///         f: &mut fmt::Formatter<'_>,
-    ///     ) -> fmt::Result {
-    ///         let err = report.current_context();
-    ///         write!(f, "HTTP {} - {}", err.status, err.message)
-    ///     }
-    /// }
-    /// ```
+    /// Formats the context as [`Display`](core::fmt::Display).
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     fn display(
         &self,
         report: ReportRef<'_, C, Uncloneable, Local>,
@@ -340,37 +214,8 @@ pub trait ContextFormatterHook<C>: 'static + Send + Sync {
         fmt::Display::fmt(&report.format_current_context_unhooked(), formatter)
     }
 
-    /// Formats the context using Debug formatting.
-    ///
-    /// This method is called when the context needs to be displayed in a
-    /// debug-friendly format (typically more verbose and detailed). The default
-    /// implementation delegates to the context's unhooked Debug formatting.
-    ///
-    /// # Arguments
-    ///
-    /// * `report` - Reference to the report containing the context to format
-    /// * `formatter` - The formatter to write output to
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     ReportRef,
-    ///     hooks::context_formatter::ContextFormatterHook,
-    ///     markers::{Local, Uncloneable},
-    /// };
-    ///
-    /// struct MyFormatter;
-    /// impl ContextFormatterHook<String> for MyFormatter {
-    ///     fn debug(
-    ///         &self,
-    ///         report: ReportRef<'_, String, Uncloneable, Local>,
-    ///         f: &mut core::fmt::Formatter<'_>,
-    ///     ) -> core::fmt::Result {
-    ///         write!(f, "Debug: {:?}", report.current_context())
-    ///     }
-    /// }
-    /// ```
+    /// Formats the context as [`Debug`](core::fmt::Debug).
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     fn debug(
         &self,
         report: ReportRef<'_, C, Uncloneable, Local>,
@@ -379,39 +224,59 @@ pub trait ContextFormatterHook<C>: 'static + Send + Sync {
         fmt::Debug::fmt(&report.format_current_context_unhooked(), formatter)
     }
 
-    /// Determines the preferred formatting style for this context.
+    /// Chooses whether [`display`](Self::display) or [`debug`](Self::debug)
+    /// formats the context, and whether its
+    /// [`source`](core::error::Error::source) errors are shown.
     ///
-    /// This method allows the formatter to specify how the context should be
-    /// presented, including which formatting function should be used. The
-    /// default implementation delegates to the context's unhooked
-    /// preference.
+    /// `report_formatting_function` is [`FormattingFunction::Display`] if the
+    /// report is formatted with `{}`, and [`FormattingFunction::Debug`] if it
+    /// is formatted with `{:?}`.
     ///
-    /// # Arguments
-    ///
-    /// * `report` - Reference to the report
-    /// * `report_formatting_function` - Whether the overall report uses Display
-    ///   or Debug formatting
+    /// [`ContextFormattingStyle::new`] does not show the sources. Add
+    /// [`with_follow_source(true)`](ContextFormattingStyle::with_follow_source)
+    /// to keep them. This only works if the handler of the context provides the
+    /// sources, as [`handlers::Error`](crate::handlers::Error) does.
     ///
     /// # Examples
     ///
+    /// Hiding the sources of an error type:
+    ///
     /// ```
+    /// use std::io;
+    ///
     /// use rootcause::{
     ///     ReportRef,
     ///     handlers::{ContextFormattingStyle, FormattingFunction},
-    ///     hooks::context_formatter::ContextFormatterHook,
+    ///     hooks::{Hooks, context_formatter::ContextFormatterHook},
     ///     markers::{Local, Uncloneable},
+    ///     prelude::*,
     /// };
     ///
-    /// struct MyFormatter;
-    /// impl ContextFormatterHook<String> for MyFormatter {
+    /// #[derive(Debug, thiserror::Error)]
+    /// #[error("Invalid data")]
+    /// struct InvalidData(#[source] io::Error);
+    ///
+    /// struct HideSources;
+    ///
+    /// impl ContextFormatterHook<InvalidData> for HideSources {
     ///     fn preferred_context_formatting_style(
     ///         &self,
-    ///         _report: ReportRef<'_, String, Uncloneable, Local>,
-    ///         _function: FormattingFunction,
+    ///         _report: ReportRef<'_, InvalidData, Uncloneable, Local>,
+    ///         report_formatting_function: FormattingFunction,
     ///     ) -> ContextFormattingStyle {
-    ///         ContextFormattingStyle::new(FormattingFunction::Display)
+    ///         ContextFormattingStyle::new(report_formatting_function)
     ///     }
     /// }
+    ///
+    /// let error = InvalidData(io::Error::other("unexpected end of file"));
+    /// let report: Report<InvalidData> = report!(error);
+    /// assert!(report.to_string().contains("unexpected end of file"));
+    ///
+    /// Hooks::new()
+    ///     .context_formatter::<InvalidData, _>(HideSources)
+    ///     .install()
+    ///     .expect("hooks are already installed");
+    /// assert!(!report.to_string().contains("unexpected end of file"));
     /// ```
     fn preferred_context_formatting_style(
         &self,

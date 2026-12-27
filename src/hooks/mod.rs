@@ -1,69 +1,77 @@
-//! Hooks system for customizing report creation and formatting behavior.
+//! Global hooks that change how all reports are created and formatted.
 //!
-//! Hooks are global callback functions that intercept error creation and
-//! formatting events, allowing you to automatically add data or customize
-//! display across your entire application.
+//! Most programs do not need hooks. By default, each report gets the source
+//! location where it was created, and is formatted with Unicode characters. Use
+//! hooks to change this for the whole program, for example to add a request ID to
+//! every report, to hide sensitive values, or to print reports with colors.
 //!
-//! # Quick Start
+//! To change a single report, use [`attach`], a [handler](crate::handlers), or
+//! [`format_with`] instead.
+//!
+//! # Example
 //!
 //! ```
-//! use rootcause::hooks::Hooks;
+//! use rootcause::{hooks::Hooks, prelude::*};
 //!
-//! // Automatically attach request IDs to all errors
-//! Hooks::new()
-//!     .attachment_collector(|| format!("Request: {}", get_request_id()))
-//!     .install()
-//!     .expect("failed to install hooks");
+//! fn current_thread() -> String {
+//!     let thread = std::thread::current();
+//!     format!("thread: {}", thread.name().unwrap_or("unnamed"))
+//! }
 //!
-//! fn get_request_id() -> u64 {
-//!     42
-//! } // Your implementation here
+//! fn main() {
+//!     Hooks::new()
+//!         .attachment_collector(current_thread)
+//!         .install()
+//!         .expect("hooks are already installed");
+//!
+//!     let report: Report = report!("Failed to start the worker");
+//!     assert!(report.to_string().contains("thread: main"));
+//! }
 //! ```
 //!
-//! # When to Use Hooks
+//! # Choosing a hook
 //!
-//! **Most users don't need hooks** - the defaults work well. Use hooks when you
-//! need to:
-//! - Automatically attach data to ALL errors (request IDs, timestamps,
-//!   environment info)
-//! - Integrate with custom logging or observability systems
-//! - Change how reports are formatted globally (different colors, layout,
-//!   structure)
-//! - Redact or transform sensitive data in error messages
+//! | Goal                                       | Method on [`Hooks`]        | Details                  |
+//! | ------------------------------------------ | -------------------------- | ------------------------ |
+//! | Add an attachment to every report          | [`attachment_collector`]   | [`report_creation`]      |
+//! | Add attachments depending on the report    | [`report_creation_hook`]   | [`report_creation`]      |
+//! | Change or hide attachments of a type       | [`attachment_formatter()`] | [`attachment_formatter`] |
+//! | Change how contexts of a type are shown    | [`context_formatter()`]    | [`context_formatter`]    |
+//! | Change the layout of all reports           | [`report_formatter()`]     | [`report_formatter`]     |
 //!
-//! **If you just need to customize a single error**, use
-//! [`.attach()`](crate::Report::attach) or handlers (see
-//! [`examples/custom_handler.rs`]) instead of hooks.
+//! The [`builtin_hooks`] module has the hooks that are active by default.
 //!
-//! [`examples/custom_handler.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/custom_handler.rs
+//! # Installing hooks
 //!
-//! # Hook Types
+//! Install the hooks once, at the start of `main`. There is only one set of
+//! hooks in a program, so a library should leave this to the program that uses
+//! it.
 //!
-//! ## Creation Hooks (add data to errors)
+//! # When hooks run
 //!
-//! - **[`report_creation`]**: Automatically attach data when errors are created
-//!   (e.g., request IDs, timestamps, environment info)
+//! - Report creation hooks run once for each new report, in the order that they
+//!   were added. [`context`] creates a new report with the previous one as its
+//!   child, so they also run for each context that you add. Converting or cloning a
+//!   report does not run them, and neither do [`context_transform`] and
+//!   [`Report::from_parts_unhooked`].
+//! - Formatting hooks run each time a report is formatted. They also apply to
+//!   reports that were created before the hooks were installed.
 //!
-//! ## Formatting Hooks (control how things are displayed)
+//! See [`report_creation_hook.rs`] and [`formatting_hooks.rs`] for complete
+//! programs.
 //!
-//! - **[`attachment_formatter`]**: Format individual pieces of attached data
-//!   (e.g., hide passwords, format timestamps, control where data appears)
-//!
-//! - **[`context_formatter`]**: Format the main error message itself (e.g.,
-//!   custom error descriptions, add context, structured output)
-//!
-//! - **[`report_formatter`]**: Format the entire report structure and layout
-//!   (e.g., ASCII vs Unicode, colors, JSON output, custom layouts)
-//!
-//! ## Built-in Components
-//!
-//! - **[`builtin_hooks`]**: Location tracking and default report formatter
-//!
-//! See [`examples/report_creation_hook.rs`] and
-//! [`examples/formatting_hooks.rs`] for complete examples.
-//!
-//! [`examples/report_creation_hook.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/report_creation_hook.rs
-//! [`examples/formatting_hooks.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/formatting_hooks.rs
+//! [`attach`]: crate::Report::attach
+//! [`context`]: crate::Report::context
+//! [`context_transform`]: crate::Report::context_transform
+//! [`Report::from_parts_unhooked`]: crate::Report::from_parts_unhooked
+//! [`format_with`]: crate::Report::format_with
+//! [`attachment_collector`]: Hooks::attachment_collector
+//! [`report_creation_hook`]: Hooks::report_creation_hook
+//! [`attachment_formatter()`]: Hooks::attachment_formatter
+//! [`context_formatter()`]: Hooks::context_formatter
+//! [`report_formatter()`]: Hooks::report_formatter
+//! [`report_creation_hook.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/report_creation_hook.rs
+//! [`formatting_hooks.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/formatting_hooks.rs
 
 pub mod attachment_formatter;
 pub mod builtin_hooks;
@@ -88,57 +96,11 @@ use self::{
     report_formatter::ReportFormatter,
 };
 
-/// Builder for configuring and installing hooks globally.
+/// A set of hooks, which can be installed globally.
 ///
-/// Hooks allow you to customize how reports are created and formatted across
-/// your entire application. The builder pattern lets you chain multiple hook
-/// configurations together before installing them globally.
-///
-/// # Hook Types
-///
-/// **Creation Hooks** (add data to errors):
-/// - [`attachment_collector()`](Self::attachment_collector) - Automatically
-///   attach data to all errors
-/// - [`report_creation_hook()`](Self::report_creation_hook) - Conditional logic
-///   during error creation
-///
-/// **Formatting Hooks** (control how things are displayed):
-/// - [`attachment_formatter()`](Self::attachment_formatter) - Format individual
-///   attached data
-/// - [`context_formatter()`](Self::context_formatter) - Format main error
-///   messages
-/// - [`report_formatter()`](Self::report_formatter) - Customize entire report
-///   layout
-///
-/// # Examples
-///
-/// Simple attachment collection:
-/// ```
-/// use rootcause::hooks::Hooks;
-///
-/// // Automatically attach process ID to all errors
-/// Hooks::new()
-///     .attachment_collector(|| format!("Process id: {}", std::process::id()))
-///     .install()
-///     .expect("failed to install hooks");
-/// ```
-///
-/// Combining multiple hooks:
-/// ```
-/// use rootcause::hooks::{Hooks, builtin_hooks::report_formatter::DefaultReportFormatter};
-///
-/// Hooks::new()
-///     .attachment_collector(|| "Running on production".to_string())
-///     .report_formatter(DefaultReportFormatter::ASCII)
-///     .install()
-///     .expect("failed to install hooks");
-/// ```
-///
-/// See also:
-/// - [`report_creation`] - Add data automatically when reports are created
-/// - [`attachment_formatter`] and [`context_formatter`] - Customize formatting
-///   of specific types
-/// - [`report_formatter`] - Change the entire report layout
+/// See the [module documentation](self) for an example, for how to choose a hook,
+/// and for when the hooks run.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Debug)]
 pub struct Hooks(Box<HookData>);
 
@@ -202,20 +164,21 @@ pub(crate) struct HookData {
     pub(crate) created_at: Location,
 }
 
-/// Error returned when attempting to install hooks when they're already
-/// installed.
+/// The error returned by [`Hooks::install`] if hooks are already installed.
 ///
-/// Contains the hooks that were attempted to be installed, allowing you to
-/// recover them if needed.
+/// It contains the hooks that were not installed. Pass them to [`Hooks::replace`]
+/// to install them anyway.
 ///
 /// # Examples
 ///
-/// ```should_panic
-/// use rootcause::hooks::Hooks;
+/// ```
+/// use rootcause::hooks::{Hooks, HooksAlreadyInstalledError};
 ///
-/// Hooks::new().install().unwrap();
-/// // Second install fails
-/// Hooks::new().install().unwrap();
+/// Hooks::new().install().expect("hooks are already installed");
+///
+/// let error: HooksAlreadyInstalledError = Hooks::new().install().unwrap_err();
+/// assert_eq!(error.to_string(), "hooks are already installed globally");
+/// let hooks: Hooks = error.0;
 /// ```
 pub struct HooksAlreadyInstalledError(pub Hooks);
 
@@ -234,24 +197,13 @@ impl core::fmt::Display for HooksAlreadyInstalledError {
 impl core::error::Error for HooksAlreadyInstalledError {}
 
 impl Hooks {
-    /// Creates a new [`Hooks`] builder with location tracking.
+    /// Creates a set of hooks that adds the source location to each report.
     ///
-    /// This is equivalent to using rootcause without installing any hooks - you
-    /// get automatic location tracking. Use this as the base when you want to
-    /// add additional hooks while keeping location tracking.
-    ///
-    /// See also [`new_without_locations`](Self::new_without_locations) to
-    /// disable automatic location tracking.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::hooks::Hooks;
-    ///
-    /// let hooks = Hooks::new().attachment_collector(|| std::process::id());
-    ///
-    /// hooks.install().expect("failed to install hooks");
-    /// ```
+    /// Without more hooks, reports are created and formatted in the same way as
+    /// if no hooks were installed. Use
+    /// [`new_without_locations`](Self::new_without_locations) to leave out the
+    /// locations.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     pub fn new() -> Self {
         Self(Box::new(HookData {
@@ -265,19 +217,19 @@ impl Hooks {
         }))
     }
 
-    /// Creates a new [`Hooks`] builder without location tracking.
-    ///
-    /// By default, rootcause automatically tracks source locations where errors
-    /// occur. Use this method when you don't want that automatic tracking.
+    /// Creates an empty set of hooks, which does not add source locations.
     ///
     /// # Examples
     ///
     /// ```
-    /// use rootcause::hooks::Hooks;
+    /// use rootcause::{hooks::Hooks, prelude::*};
     ///
-    /// let hooks = Hooks::new_without_locations().attachment_collector(|| "custom data".to_string());
+    /// Hooks::new_without_locations()
+    ///     .install()
+    ///     .expect("hooks are already installed");
     ///
-    /// hooks.install().expect("failed to install hooks");
+    /// let report: Report = report!("Payment was declined");
+    /// assert!(report.attachments().is_empty());
     /// ```
     #[track_caller]
     pub fn new_without_locations() -> Self {
@@ -290,28 +242,38 @@ impl Hooks {
         }))
     }
 
-    /// Registers an attachment collector hook that automatically collects and
-    /// attaches data to every report.
+    /// Adds an attachment to every new report.
     ///
-    /// This accepts any type implementing [`AttachmentCollector`], including
-    /// closures (which have a blanket implementation). Use this for the common
-    /// case of simply adding data to all errors. For more control, such as
-    /// conditional logic based on the error type, use
-    /// [`report_creation_hook`](Self::report_creation_hook) instead.
+    /// The collector can be a closure that returns a value which implements
+    /// [`Display`](core::fmt::Display) and [`Debug`](core::fmt::Debug). It has no
+    /// arguments, so it has to read a value such as a request ID from a global, a
+    /// thread-local or a task-local variable.
     ///
-    /// [`AttachmentCollector`]: report_creation::AttachmentCollector
+    /// To format the value with another handler, implement
+    /// [`AttachmentCollector`]. To choose the attachments based on the report,
+    /// use [`report_creation_hook`](Self::report_creation_hook).
     ///
     /// # Examples
     ///
     /// ```
+    /// use std::cell::Cell;
+    ///
     /// use rootcause::{hooks::Hooks, prelude::*};
     ///
-    /// let hooks = Hooks::new()
-    ///     // Simple closure that returns Display + Debug types
-    ///     .attachment_collector(|| format!("Thread ID: {:?}", std::thread::current().id()))
-    ///     .attachment_collector(|| "Environment: production".to_string());
+    /// thread_local! {
+    ///     static REQUEST_ID: Cell<u64> = const { Cell::new(0) };
+    /// }
     ///
-    /// hooks.install().expect("failed to install hooks");
+    /// Hooks::new()
+    ///     .attachment_collector(|| format!("request ID: {}", REQUEST_ID.get()))
+    ///     .install()
+    ///     .expect("hooks are already installed");
+    ///
+    /// // The closure runs when the report is created
+    /// REQUEST_ID.set(17);
+    /// let report: Report = report!("Disk is full");
+    /// REQUEST_ID.set(18);
+    /// assert!(report.to_string().contains("request ID: 17"));
     /// ```
     pub fn attachment_collector<A, C>(mut self, collector: C) -> Self
     where
@@ -326,38 +288,12 @@ impl Hooks {
         self
     }
 
-    /// Registers a report creation hook for advanced customization.
+    /// Adds a hook that can inspect and modify every new report.
     ///
-    /// Use this when you need conditional logic or access to the full report
-    /// during creation. For the common case of simply attaching data to all
-    /// errors, use [`attachment_collector`](Self::attachment_collector)
-    /// instead, which is easier to use.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     ReportMut,
-    ///     hooks::Hooks,
-    ///     markers::{Dynamic, Local, SendSync},
-    ///     prelude::*,
-    /// };
-    ///
-    /// struct MyHook;
-    ///
-    /// impl rootcause::hooks::report_creation::ReportCreationHook for MyHook {
-    ///     fn on_local_creation(&self, mut report: ReportMut<'_, Dynamic, Local>) {
-    ///         // Add custom logic here
-    ///     }
-    ///
-    ///     fn on_sendsync_creation(&self, mut report: ReportMut<'_, Dynamic, SendSync>) {
-    ///         // Add custom logic here
-    ///     }
-    /// }
-    ///
-    /// let hooks = Hooks::new().report_creation_hook(MyHook);
-    /// hooks.install().expect("failed to install hooks");
-    /// ```
+    /// See [`ReportCreationHook`] for an example. If you want to add the same
+    /// attachment to every report,
+    /// [`attachment_collector`](Self::attachment_collector) is simpler.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn report_creation_hook<H>(mut self, hook: H) -> Self
     where
         H: ReportCreationHook + Send + Sync + 'static,
@@ -368,37 +304,11 @@ impl Hooks {
         self
     }
 
-    /// Registers a formatter for a specific attachment type.
+    /// Sets how attachments of type `A` are formatted.
     ///
-    /// This controls how attachments of type `A` are displayed in error
-    /// reports, including their placement, priority, and formatting.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     handlers::{AttachmentFormattingPlacement, AttachmentFormattingStyle, FormattingFunction},
-    ///     hooks::{Hooks, attachment_formatter::AttachmentFormatterHook},
-    ///     report_attachment::ReportAttachmentRef,
-    /// };
-    ///
-    /// struct MyData(String);
-    /// struct MyFormatter;
-    ///
-    /// impl AttachmentFormatterHook<MyData> for MyFormatter {
-    ///     fn preferred_formatting_style(
-    ///         &self,
-    ///         _: ReportAttachmentRef<'_, MyData>,
-    ///         _: FormattingFunction,
-    ///     ) -> AttachmentFormattingStyle {
-    ///         AttachmentFormattingStyle::new(FormattingFunction::Display)
-    ///             .with_priority(100)
-    ///     }
-    /// }
-    ///
-    /// let hooks = Hooks::new().attachment_formatter::<MyData, _>(MyFormatter);
-    /// hooks.install().expect("failed to install hooks");
-    /// ```
+    /// Each type has at most one formatter, so this replaces an earlier
+    /// formatter for `A`. See [`AttachmentFormatterHook`] for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn attachment_formatter<A, H>(mut self, hook: H) -> Self
     where
         A: Sized + 'static,
@@ -408,38 +318,11 @@ impl Hooks {
         self
     }
 
-    /// Registers a formatter for a specific context (error) type.
+    /// Sets how contexts of type `C` are formatted.
     ///
-    /// This controls how contexts of type `C` are displayed when they appear
-    /// as the main error in a report.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::fmt;
-    ///
-    /// use rootcause::{
-    ///     ReportRef,
-    ///     hooks::{Hooks, context_formatter::ContextFormatterHook},
-    ///     markers::{Local, Uncloneable},
-    /// };
-    ///
-    /// struct MyError(String);
-    /// struct MyFormatter;
-    ///
-    /// impl ContextFormatterHook<MyError> for MyFormatter {
-    ///     fn display(
-    ///         &self,
-    ///         report: ReportRef<'_, MyError, Uncloneable, Local>,
-    ///         f: &mut fmt::Formatter<'_>,
-    ///     ) -> fmt::Result {
-    ///         write!(f, "Custom: {}", report.current_context().0)
-    ///     }
-    /// }
-    ///
-    /// let hooks = Hooks::new().context_formatter::<MyError, _>(MyFormatter);
-    /// hooks.install().expect("failed to install hooks");
-    /// ```
+    /// Each type has at most one formatter, so this replaces an earlier
+    /// formatter for `C`. See [`ContextFormatterHook`] for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn context_formatter<C, H>(mut self, hook: H) -> Self
     where
         C: Sized + 'static,
@@ -449,21 +332,14 @@ impl Hooks {
         self
     }
 
-    /// Registers a hook for formatting entire reports.
+    /// Sets the formatter that decides the layout of all reports.
     ///
-    /// This controls the overall layout, structure, and appearance of error
-    /// reports. Only one report formatting hook can be active at a time.
+    /// There is only one report formatter, so this replaces an earlier one. The
+    /// default is [`DefaultReportFormatter::UNICODE`]. See [`report_formatter`]
+    /// for the other styles, and for how to write your own.
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::hooks::{Hooks, builtin_hooks::report_formatter::DefaultReportFormatter};
-    ///
-    /// // Use ASCII-only formatting
-    /// let hooks = Hooks::new().report_formatter(DefaultReportFormatter::ASCII);
-    ///
-    /// hooks.install().expect("failed to install hooks");
-    /// ```
+    /// [`DefaultReportFormatter::UNICODE`]: builtin_hooks::report_formatter::DefaultReportFormatter::UNICODE
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn report_formatter<H>(mut self, hook: H) -> Self
     where
         H: ReportFormatter + 'static,
@@ -474,31 +350,21 @@ impl Hooks {
 
     /// Installs the hooks globally.
     ///
-    /// If hooks are already installed, returns an error
-    /// [`HooksAlreadyInstalledError`], containing the hooks that were attempted
-    /// to be installed.
+    /// The hooks normally stay in memory until the program exits.
     ///
-    /// See also [`replace`](Self::replace) which will replace any existing
-    /// hooks without erroring.
+    /// # Errors
     ///
-    /// # Memory Management
-    ///
-    /// After installing hooks globally, the memory for the hooks will be
-    /// leaked and remain for the lifetime of the program. This happens even
-    /// if the hooks are later replaced with other hooks.
+    /// Returns [`HooksAlreadyInstalledError`] if hooks are already installed.
+    /// The installed hooks are not changed. Use [`replace`](Self::replace) to
+    /// replace them.
     ///
     /// # Examples
     ///
     /// ```
     /// use rootcause::hooks::Hooks;
     ///
-    /// let hooks = Hooks::new().attachment_collector(|| "custom data".to_string());
-    ///
-    /// // First installation succeeds
-    /// hooks.install().expect("failed to install hooks");
-    ///
-    /// // Second installation would fail
-    /// Hooks::new().install().unwrap_err();
+    /// assert!(Hooks::new().install().is_ok());
+    /// assert!(Hooks::new().install().is_err());
     /// ```
     pub fn install(self) -> Result<(), HooksAlreadyInstalledError> {
         let boxed = Box::into_raw(self.0);
@@ -534,32 +400,26 @@ impl Hooks {
         }
     }
 
-    /// Replaces the currently installed hooks with `self`.
+    /// Installs the hooks globally, and returns the hooks that were installed
+    /// before.
     ///
-    /// Returns the previously installed hooks, if any, as a [`HooksHandle`]
-    /// handle.
-    ///
-    /// See also [`install`](Self::install) which will error if hooks are
-    /// already installed.
-    ///
-    /// # Memory Management
-    ///
-    /// After installing hooks globally, the memory for the hooks will be
-    /// leaked and remain for the lifetime of the program. This happens even
-    /// if the hooks are later replaced with other hooks.
+    /// The previous hooks stay in memory, because another thread might still be
+    /// using them. The returned [`HooksHandle`] can install them again.
     ///
     /// # Examples
     ///
     /// ```
-    /// use rootcause::hooks::Hooks;
+    /// use rootcause::{hooks::Hooks, prelude::*};
     ///
-    /// let hooks = Hooks::new().attachment_collector(|| "first".to_string());
-    /// hooks.install().expect("failed to install hooks");
+    /// Hooks::new().attachment_collector(|| "version: 1").replace();
+    /// let previous = Hooks::new().attachment_collector(|| "version: 2").replace();
+    /// assert!(previous.is_some());
     ///
-    /// // Replace with different hooks
-    /// let hooks2 = Hooks::new().attachment_collector(|| "second".to_string());
-    /// let previous = hooks2.replace();
-    /// # unsafe { previous.unwrap().reclaim(); } // Clean up as Miri does not like memory leaks
+    /// let report: Report = report!("Upload was interrupted");
+    /// assert!(report.to_string().contains("version: 2"));
+    /// # // Miri reports a memory leak if the previous hooks are not freed
+    /// # // SAFETY: This program has only one thread, and it is not using the hooks
+    /// # unsafe { previous.unwrap().reclaim() };
     /// ```
     pub fn replace(self) -> Option<HooksHandle> {
         self.leak().replace()
@@ -576,62 +436,38 @@ impl Hooks {
     }
 }
 
-/// A handle to hooks that have been leaked into static memory.
+/// Hooks that were installed earlier, returned by [`Hooks::replace`].
 ///
-/// You get a [`HooksHandle`] when calling [`Hooks::replace()`], which returns
-/// the previously installed hooks. The hooks remain in memory for the lifetime
-/// of the program unless you call the unsafe [`reclaim()`](Self::reclaim)
-/// method.
-///
-/// # What to do with a HooksHandle
-///
-/// - **Call [`replace()`](Self::replace)** to install these hooks again,
-///   swapping them with the currently active hooks
-/// - **Drop it** to intentionally leak the memory (safe, but permanent)
-/// - **Call [`reclaim()`](Self::reclaim)** (unsafe) to recover the memory -
-///   only if you can guarantee no code is using these hooks anymore
-///
-/// # Memory Leak Warning
-///
-/// Dropping a [`HooksHandle`] **will leak memory**. This is by design - the hooks
-/// might still be referenced by other threads, so we can't safely deallocate
-/// them. In most applications this is fine since you typically install hooks
-/// once at startup. If you're replacing hooks frequently in tests or hot-reload
-/// scenarios, be aware of this behavior.
+/// Dropping the handle is safe, but the hooks are never freed. This normally
+/// does not matter, because most programs only install hooks once. Avoid
+/// replacing hooks repeatedly in a long-running program, because each
+/// replacement leaks the previous hooks. Use [`replace`](Self::replace) to
+/// install the hooks again.
 ///
 /// # Examples
 ///
+/// Replacing the hooks temporarily:
+///
 /// ```
-/// use rootcause::hooks::Hooks;
+/// use rootcause::{
+///     hooks::{Hooks, HooksHandle, builtin_hooks::report_formatter::DefaultReportFormatter},
+///     prelude::*,
+/// };
 ///
-/// // Install initial hooks
-/// Hooks::new()
-///     .attachment_collector(|| "v1")
-///     .install()
-///     .unwrap();
+/// let report: Report = report!("Cache is corrupt");
+/// Hooks::new().install().expect("hooks are already installed");
 ///
-/// // Replace with new hooks, getting back the old ones
-/// let old_hooks = Hooks::new().attachment_collector(|| "v2").replace();
+/// let original: HooksHandle = Hooks::new()
+///     .report_formatter(DefaultReportFormatter::ASCII)
+///     .replace()
+///     .expect("hooks were installed above");
+/// assert!(report.to_string().contains("o  Cache is corrupt"));
 ///
-/// // Option 1: Drop and leak (typical case)
-/// # // We don't want to leak in the doctest, as Miri will complain about a memory leak
-/// # let saved_old_hooks = old_hooks;
-/// # let old_hooks = ();
-/// let _ = old_hooks;
-///
-/// // Option 2: Replace again to swap back
-/// # // Restore the saved hooks, and save the ones we replace with
-/// # // so we can free them in option 3
-/// # let old_hooks = saved_old_hooks;
-/// # let old_hooks =
-/// old_hooks.unwrap().replace();
-///
-/// // Option 3: Unsafe reclaim (only if you know it's safe!)
-/// if let Some(old_hooks) = old_hooks {
-///     unsafe {
-///         old_hooks.reclaim();
-///     }
-/// }
+/// let ascii: Option<HooksHandle> = original.replace();
+/// assert!(report.to_string().contains("● Cache is corrupt"));
+/// # // Miri reports a memory leak if the replaced hooks are not freed
+/// # // SAFETY: This program has only one thread, and it is not using the hooks
+/// # unsafe { ascii.unwrap().reclaim() };
 /// ```
 #[derive(Debug)]
 #[allow(
@@ -656,24 +492,11 @@ pub struct HooksHandle {
 }
 
 impl HooksHandle {
-    /// Replaces the currently installed hooks with `self`.
+    /// Installs these hooks again, and returns the hooks that were installed
+    /// before.
     ///
-    /// Returns the previously installed hooks, if any.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::hooks::Hooks;
-    ///
-    /// // Install first set of hooks, get back None (nothing was installed before)
-    /// let old_hooks = Hooks::new().replace();
-    /// assert!(old_hooks.is_none());
-    ///
-    /// // Install second set, get back the first set we installed
-    /// let old_hooks = Hooks::new().replace();
-    /// assert!(old_hooks.is_some());
-    /// # unsafe { old_hooks.unwrap().reclaim(); }
-    /// ```
+    /// See [`HooksHandle`] for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn replace(self) -> Option<HooksHandle> {
         let Self { hook_data } = self;
 
@@ -707,35 +530,31 @@ impl HooksHandle {
         Some(Self { hook_data })
     }
 
-    /// Reclaims ownership of the leaked hooks, returning them as a [`Hooks`]
-    /// instance.
+    /// Takes back ownership of the hooks, so that they can be freed.
     ///
-    /// **⚠ WARNING: This function is almost impossible to use safely. Do not
-    /// call it unless you have global knowledge about the entire execution
-    /// state of the program that justifies why it is safe.**
+    /// It is very hard to know that this is safe in a program with more than
+    /// one thread. Most programs should drop the handle instead.
     ///
     /// # Safety
     ///
-    /// 1. The caller must guarantee that, if this pointer came from being
-    ///    installed globally, then all calls to `use_hooks` that might have
-    ///    used this pointer have completed, and that no future calls to
-    ///    `use_hooks` will use this pointer.
+    /// The caller must ensure that no thread, including the current one, is
+    /// still using these hooks. Hooks are used while a report is created, and
+    /// while a report, a context or an attachment is formatted or asked for its
+    /// preferred formatting style. A call that started before the hooks were
+    /// replaced can still be using them. In particular, do not call this from
+    /// inside a hook.
     ///
     /// # Examples
     ///
     /// ```
     /// use rootcause::hooks::Hooks;
     ///
-    /// // Install an initial set of hooks; nothing was installed before so we
-    /// // get back `None`.
-    /// assert!(Hooks::new().replace().is_none());
+    /// Hooks::new().replace();
+    /// let previous = Hooks::new().replace().expect("hooks were installed above");
     ///
-    /// // Install replacement hooks; the previous handle is returned.
-    /// let old_handle = Hooks::new().replace().unwrap();
-    ///
-    /// // SAFETY: Nothing else in this doctest is using the previously
-    /// // installed hooks, so it is safe to reclaim them.
-    /// let _hooks = unsafe { old_handle.reclaim() };
+    /// // SAFETY: This program has only one thread, and it is not creating or
+    /// // formatting a report.
+    /// let hooks: Hooks = unsafe { previous.reclaim() };
     /// ```
     pub unsafe fn reclaim(self) -> Hooks {
         // SAFETY:

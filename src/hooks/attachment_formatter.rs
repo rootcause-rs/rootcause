@@ -1,164 +1,84 @@
-//! Attachment formatting hooks for customizing how attached data is displayed.
+//! Hooks that change how attachments of a type are formatted.
 //!
-//! This module lets you control how individual pieces of attached data appear
-//! in error reports. Use this to:
-//! - Format data nicely (timestamps, file sizes, structured data)
-//! - Control where data appears (inline vs appendix)
-//! - Set priority (which attachments show first)
-//! - Hide noisy or sensitive information
+//! An [`AttachmentFormatterHook`] applies to all attachments of one type, in all
+//! reports. It can change:
 //!
-//! **Note:** Hooks format a type globally across ALL errors. To control
-//! formatting for a single attachment, use [`attach_custom()`] with a handler
-//! instead.
+//! - the text of the attachment
+//! - the [placement](crate::handlers::AttachmentFormattingPlacement): inline,
+//!   below a header, in an appendix, only counted (`Opaque`), or left out
+//!   (`Hidden`)
+//! - the priority, which decides the order of the attachments
 //!
-//! [`attach_custom()`]: crate::Report::attach_custom
+//! The hook only affects formatting. The attachment itself is not changed, so code
+//! that inspects the report can still read it.
 //!
-//! By installing hooks for specific types, you can customize how attachments
-//! are formatted and where they appear in reports.
+//! To hide sensitive values, give them their own type, as in the example on
+//! [`AttachmentFormatterHook`]. The hook does not find an API key that is a
+//! part of a `String` or of an error message.
 //!
-//! # Key Components
+//! To change a single attachment, use [`attach_custom`] with a
+//! [handler](crate::handlers) instead. If there is both a handler and a hook, the
+//! hook is used.
 //!
-//! - [`AttachmentFormatterHook`] - Trait for implementing custom attachment
-//!   formatting
-//! - [`AttachmentParent`] - Context about the report containing an attachment
-//!
-//! # Examples
-//!
-//! ## Custom Formatting
-//!
-//! ```
-//! use core::fmt;
-//!
-//! use rootcause::{
-//!     handlers::{AttachmentFormattingPlacement, AttachmentFormattingStyle, FormattingFunction},
-//!     hooks::{
-//!         Hooks,
-//!         attachment_formatter::{AttachmentFormatterHook, AttachmentParent},
-//!     },
-//!     report_attachment::ReportAttachmentRef,
-//! };
-//!
-//! struct ApiInformation {
-//!     code: u32,
-//!     message: String,
-//! }
-//!
-//! struct ApiInformationFormatter;
-//!
-//! impl AttachmentFormatterHook<ApiInformation> for ApiInformationFormatter {
-//!     fn display(
-//!         &self,
-//!         attachment: ReportAttachmentRef<'_, ApiInformation>,
-//!         _parent: Option<AttachmentParent<'_>>,
-//!         f: &mut fmt::Formatter<'_>,
-//!     ) -> fmt::Result {
-//!         let err = attachment.inner();
-//!         write!(f, "API Error {}: {}", err.code, err.message)
-//!     }
-//!
-//!     fn preferred_formatting_style(
-//!         &self,
-//!         _attachment: ReportAttachmentRef<'_, ApiInformation>,
-//!         _report_formatting_function: FormattingFunction,
-//!     ) -> AttachmentFormattingStyle {
-//!         AttachmentFormattingStyle::new(FormattingFunction::Display)
-//!             .with_placement(AttachmentFormattingPlacement::InlineWithHeader {
-//!                 header: "API Error Details",
-//!             })
-//!             .with_priority(100) // High priority for API errors
-//!     }
-//! }
-//!
-//! // Install the custom formatter globally
-//! Hooks::new()
-//!     .attachment_formatter::<ApiInformation, _>(ApiInformationFormatter)
-//!     .install()
-//!     .expect("failed to install hooks");
-//! ```
-//!
-//! ## Controlling Placement and Priority
-//!
-//! Control where attachments appear and in what order:
+//! # Example: moving attachments to an appendix
 //!
 //! ```
 //! use rootcause::{
 //!     handlers::{AttachmentFormattingPlacement, AttachmentFormattingStyle, FormattingFunction},
 //!     hooks::{Hooks, attachment_formatter::AttachmentFormatterHook},
+//!     prelude::*,
 //!     report_attachment::ReportAttachmentRef,
 //! };
 //!
-//! struct LogEntry(String);
+//! #[derive(Debug, derive_more::Display)]
+//! struct ServerLog(String);
 //!
-//! struct LogFormatter;
+//! struct InAppendix;
 //!
-//! impl AttachmentFormatterHook<LogEntry> for LogFormatter {
+//! impl AttachmentFormatterHook<ServerLog> for InAppendix {
 //!     fn preferred_formatting_style(
 //!         &self,
-//!         _attachment: ReportAttachmentRef<'_, LogEntry>,
+//!         _attachment: ReportAttachmentRef<'_, ServerLog>,
 //!         _report_formatting_function: FormattingFunction,
 //!     ) -> AttachmentFormattingStyle {
-//!         AttachmentFormattingStyle::new(FormattingFunction::Display)
-//!             // Put logs in appendix to reduce noise in main error
-//!             .with_placement(AttachmentFormattingPlacement::Appendix {
-//!                 appendix_name: "Log Entries",
-//!             })
-//!             .with_priority(10) // Lower priority than important data
+//!         AttachmentFormattingStyle::new(FormattingFunction::Display).with_placement(
+//!             AttachmentFormattingPlacement::Appendix {
+//!                 appendix_name: "Server log",
+//!             },
+//!         )
 //!     }
 //! }
 //!
 //! Hooks::new()
-//!     .attachment_formatter::<LogEntry, _>(LogFormatter)
+//!     .attachment_formatter::<ServerLog, _>(InAppendix)
 //!     .install()
-//!     .expect("failed to install hooks");
+//!     .expect("hooks are already installed");
+//!
+//! let log = ServerLog("12:00 started\n12:01 out of memory".to_string());
+//! let report: Report = report!("Server crashed").attach(log);
+//! println!("{report}");
+//! # let output = report.to_string();
+//! # assert!(output.contains("╰ See Server log #1 below"));
+//! # assert!(output.contains(" Server log #1\n\n 12:00 started\n 12:01 out of memory\n"));
 //! ```
 //!
-//! ## Suppressing display of Attachments
+//! This prints:
 //!
-//! Omit noisy or unnecessary information by setting placement to
-//! [`Opaque`](crate::handlers::AttachmentFormattingPlacement::Opaque) when
-//! formatting as display:
+//! ```text
+//!  ● Server crashed
+//!  ├ src/main.rs:35
+//!  ╰ See Server log #1 below
 //!
-//! ```
-//! use rootcause::{
-//!     handlers::{AttachmentFormattingPlacement, AttachmentFormattingStyle, FormattingFunction},
-//!     hooks::{Hooks, attachment_formatter::AttachmentFormatterHook},
-//!     report_attachment::ReportAttachmentRef,
-//! };
+//! ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//!  Server log #1
 //!
-//! struct DebugInfo(String);
+//!  12:00 started
+//!  12:01 out of memory
 //!
-//! struct OmitDebugInfo;
-//!
-//! impl AttachmentFormatterHook<DebugInfo> for OmitDebugInfo {
-//!     fn preferred_formatting_style(
-//!         &self,
-//!         _attachment: ReportAttachmentRef<'_, DebugInfo>,
-//!         report_formatting_function: FormattingFunction,
-//!     ) -> AttachmentFormattingStyle {
-//!         AttachmentFormattingStyle::new(report_formatting_function)
-//!             .with_placement(if report_formatting_function == FormattingFunction::Display {
-//!                 // This will still show up as a count of omitted attachments,
-//!                 // can be set it as Hidden instead to make it completely invisible.
-//!                 AttachmentFormattingPlacement::Opaque
-//!             } else {
-//!                 AttachmentFormattingPlacement::Inline
-//!             })
-//!     }
-//! }
-//!
-//! // Install hook to suppress debug info in production reports
-//! Hooks::new()
-//!     .attachment_formatter::<DebugInfo, _>(OmitDebugInfo)
-//!     .install()
-//!     .expect("failed to install hooks");
+//! ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //! ```
 //!
-//! **Note:** Attachment formatter hooks provide explicit control over what
-//! appears in reports. For sensitive data, you can also use custom handlers
-//! (see [`attach_custom()`]) or [`crate::handlers::Debug`] which shows
-//! "Context of type..." by default to avoid exposing debug data.
-//!
-//! [`attach_custom()`]: crate::Report::attach_custom
+//! [`attach_custom`]: crate::Report::attach_custom
 
 use alloc::{boxed::Box, fmt};
 use core::{any::TypeId, marker::PhantomData};
@@ -241,68 +161,66 @@ where
     }
 }
 
-/// Information about the parent report that contains an attachment being
-/// formatted.
+/// The report that contains the attachment that is being formatted.
 ///
-/// This struct provides context about where an attachment exists within the
-/// report hierarchy, which can be useful for custom formatting logic that needs
-/// to understand the attachment's position or relationship to its containing
-/// report.
-///
-/// An [`AttachmentFormatterHook`] receives `Some(AttachmentParent)` when the
-/// attachment is being formatted via
-/// [`ReportAttachmentRef::format_inner_with_parent`], which the built-in
-/// [`DefaultReportFormatter`](crate::hooks::builtin_hooks::report_formatter::DefaultReportFormatter)
-/// uses when walking an error tree. It is `None` when the attachment is being
-/// formatted in isolation via [`ReportAttachmentRef::format_inner`] (for
-/// example, `attachment.format_inner().to_string()`).
-///
-/// [`ReportAttachmentRef::format_inner`]: crate::report_attachment::ReportAttachmentRef::format_inner
-/// [`ReportAttachmentRef::format_inner_with_parent`]: crate::report_attachment::ReportAttachmentRef::format_inner_with_parent
+/// An [`AttachmentFormatterHook`] gets this if the attachment is formatted as a
+/// part of a report. It gets `None` if the attachment is formatted on its own,
+/// with [`ReportAttachmentRef::format_inner`]. A custom report formatter passes
+/// it with [`ReportAttachmentRef::format_inner_with_parent`].
 ///
 /// # Examples
 ///
+/// Numbering the attachments of a report:
+///
 /// ```
-/// use core::fmt;
+/// use std::fmt;
 ///
 /// use rootcause::{
-///     hooks::attachment_formatter::{AttachmentFormatterHook, AttachmentParent},
+///     hooks::{
+///         Hooks,
+///         attachment_formatter::{AttachmentFormatterHook, AttachmentParent},
+///     },
+///     prelude::*,
 ///     report_attachment::ReportAttachmentRef,
 /// };
 ///
-/// struct MyFormatter;
+/// struct Numbered;
 ///
-/// impl AttachmentFormatterHook<String> for MyFormatter {
+/// impl AttachmentFormatterHook<&'static str> for Numbered {
 ///     fn display(
 ///         &self,
-///         attachment: ReportAttachmentRef<'_, String>,
+///         attachment: ReportAttachmentRef<'_, &'static str>,
 ///         parent: Option<AttachmentParent<'_>>,
 ///         f: &mut fmt::Formatter<'_>,
 ///     ) -> fmt::Result {
 ///         if let Some(parent) = parent {
-///             write!(
-///                 f,
-///                 "[Attachment {}] {}",
-///                 parent.attachment_index,
-///                 attachment.inner()
-///             )
-///         } else {
-///             write!(f, "{}", attachment.inner())
+///             let count = parent.report.attachments().len();
+///             write!(f, "[{} of {count}] ", parent.attachment_index + 1)?;
 ///         }
+///         write!(f, "{}", attachment.inner())
 ///     }
 /// }
+///
+/// Hooks::new_without_locations()
+///     .attachment_formatter::<&'static str, _>(Numbered)
+///     .install()
+///     .expect("hooks are already installed");
+///
+/// let report: Report = report!("Failed to open the database").attach("host: db1").attach("port: 5432");
+/// assert!(report.to_string().contains("[2 of 2] port: 5432"));
+///
+/// let attachment = report.attachments().get(1).unwrap();
+/// assert_eq!(attachment.format_inner().to_string(), "port: 5432");
 /// ```
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
 pub struct AttachmentParent<'a> {
-    /// Reference to the report that contains this attachment
+    /// The report that contains the attachment.
     pub report: ReportRef<'a, Dynamic, Uncloneable, Local>,
-    /// Index of this attachment within the parent report's attachment list.
+    /// The index of the attachment in
+    /// [`report.attachments()`](ReportRef::attachments).
     ///
-    /// This is the attachment's position in `report.attachments()`, so
-    /// `parent.report.attachments().get(parent.attachment_index)` returns the
-    /// attachment currently being formatted, even when the formatter displays
-    /// the attachments in a different order.
+    /// This is not affected by the order in which the attachments are displayed.
     pub attachment_index: usize,
 }
 
@@ -389,91 +307,80 @@ trait StoredHook: 'static + Send + Sync + core::fmt::Debug {
     ) -> AttachmentFormattingStyle;
 }
 
-/// Trait for customizing how attachments of a specific type are formatted in
-/// error reports.
+/// A hook that changes how attachments of type `A` are formatted.
 ///
-/// This trait allows you to override the default formatting behavior for
-/// attachments of type `A`. You can customize both Display and Debug
-/// formatting, as well as specify preferred formatting styles.
+/// All methods are optional. A method that you do not implement uses the handler of
+/// the attachment.
 ///
-/// # Type Parameters
+/// The default report formatter calls [`display`](Self::display) for `{}` and
+/// [`debug`](Self::debug) for `{:?}`, unless
+/// [`preferred_formatting_style`](Self::preferred_formatting_style) chooses
+/// otherwise. Code that formats the attachment directly, for example with
+/// [`format_inner`], does not use the preferred style. To hide a sensitive value,
+/// implement both `display` and `debug`.
 ///
-/// * `A` - The attachment type that this formatter handles
+/// To include the original text in the output, use [`format_inner_unhooked`].
+/// [`format_inner`] would call the same hook again, which causes infinite
+/// recursion.
 ///
-/// # Default Implementations
-///
-/// All methods have default implementations that delegate to the unhooked
-/// formatting, so you only need to implement the methods for the formatting you
-/// want to customize.
+/// [`format_inner`]: ReportAttachmentRef::format_inner
+/// [`format_inner_unhooked`]: ReportAttachmentRef::format_inner_unhooked
 ///
 /// # Examples
 ///
-/// Basic custom Display formatting:
 /// ```
-/// use core::fmt;
+/// use std::fmt;
 ///
 /// use rootcause::{
-///     hooks::attachment_formatter::{AttachmentFormatterHook, AttachmentParent},
+///     hooks::{
+///         Hooks,
+///         attachment_formatter::{AttachmentFormatterHook, AttachmentParent},
+///     },
+///     prelude::*,
 ///     report_attachment::ReportAttachmentRef,
 /// };
 ///
-/// struct MyData {
-///     value: i32,
-///     name: String,
-/// }
+/// #[derive(Debug)]
+/// struct ApiKey(String);
 ///
-/// struct MyDataFormatter;
+/// struct Redacted;
 ///
-/// impl AttachmentFormatterHook<MyData> for MyDataFormatter {
+/// impl AttachmentFormatterHook<ApiKey> for Redacted {
 ///     fn display(
 ///         &self,
-///         attachment: ReportAttachmentRef<'_, MyData>,
+///         _attachment: ReportAttachmentRef<'_, ApiKey>,
 ///         _parent: Option<AttachmentParent<'_>>,
 ///         f: &mut fmt::Formatter<'_>,
 ///     ) -> fmt::Result {
-///         let data = attachment.inner();
-///         write!(f, "{}: {}", data.name, data.value)
+///         write!(f, "API key: <redacted>")
+///     }
+///
+///     // Without this, `{:?}` would print the key
+///     fn debug(
+///         &self,
+///         attachment: ReportAttachmentRef<'_, ApiKey>,
+///         parent: Option<AttachmentParent<'_>>,
+///         f: &mut fmt::Formatter<'_>,
+///     ) -> fmt::Result {
+///         self.display(attachment, parent, f)
 ///     }
 /// }
+///
+/// Hooks::new()
+///     .attachment_formatter::<ApiKey, _>(Redacted)
+///     .install()
+///     .expect("hooks are already installed");
+///
+/// let key = ApiKey("abcd1234".to_string());
+/// let report: Report = report!("Access denied").attach_custom::<handlers::Debug, _>(key);
+/// assert!(format!("{report}").contains("API key: <redacted>"));
+/// assert!(format!("{report:?}").contains("API key: <redacted>"));
 /// ```
 pub trait AttachmentFormatterHook<A>: 'static + Send + Sync {
-    /// Formats the attachment using Display formatting.
+    /// Formats the attachment as [`Display`](core::fmt::Display).
     ///
-    /// This method is called when the attachment needs to be displayed in a
-    /// user-friendly format. The default implementation delegates to the
-    /// attachment's unhooked Display formatting.
-    ///
-    /// # Arguments
-    ///
-    /// * `attachment` - Reference to the attachment being formatted
-    /// * `attachment_parent` - Optional context about the parent report. See
-    ///   [`AttachmentParent`] for when this is `Some` vs `None`.
-    /// * `formatter` - The formatter to write output to
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use core::fmt;
-    ///
-    /// use rootcause::{
-    ///     hooks::attachment_formatter::{AttachmentFormatterHook, AttachmentParent},
-    ///     report_attachment::ReportAttachmentRef,
-    /// };
-    ///
-    /// struct ErrorCode(u32);
-    /// struct ErrorCodeFormatter;
-    ///
-    /// impl AttachmentFormatterHook<ErrorCode> for ErrorCodeFormatter {
-    ///     fn display(
-    ///         &self,
-    ///         attachment: ReportAttachmentRef<'_, ErrorCode>,
-    ///         _parent: Option<AttachmentParent<'_>>,
-    ///         f: &mut fmt::Formatter<'_>,
-    ///     ) -> fmt::Result {
-    ///         write!(f, "Error Code: 0x{:04X}", attachment.inner().0)
-    ///     }
-    /// }
-    /// ```
+    /// See [`AttachmentParent`] for when `attachment_parent` is `None`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     fn display(
         &self,
         attachment: ReportAttachmentRef<'_, A>,
@@ -484,39 +391,10 @@ pub trait AttachmentFormatterHook<A>: 'static + Send + Sync {
         fmt::Display::fmt(&attachment.format_inner_unhooked(), formatter)
     }
 
-    /// Formats the attachment using Debug formatting.
+    /// Formats the attachment as [`Debug`](core::fmt::Debug).
     ///
-    /// This method is called when the attachment needs to be displayed in a
-    /// debug-friendly format. The default
-    /// implementation delegates to the attachment's unhooked Debug formatting.
-    ///
-    /// # Arguments
-    ///
-    /// * `attachment` - Reference to the attachment being formatted
-    /// * `attachment_parent` - Optional context about the parent report. See
-    ///   [`AttachmentParent`] for when this is `Some` vs `None`.
-    /// * `formatter` - The formatter to write output to
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     hooks::attachment_formatter::{AttachmentFormatterHook, AttachmentParent},
-    ///     report_attachment::ReportAttachmentRef,
-    /// };
-    ///
-    /// struct MyFormatter;
-    /// impl AttachmentFormatterHook<String> for MyFormatter {
-    ///     fn debug(
-    ///         &self,
-    ///         attachment: ReportAttachmentRef<'_, String>,
-    ///         _parent: Option<AttachmentParent<'_>>,
-    ///         f: &mut core::fmt::Formatter<'_>,
-    ///     ) -> core::fmt::Result {
-    ///         write!(f, "Debug: {:?}", attachment.inner())
-    ///     }
-    /// }
-    /// ```
+    /// See [`AttachmentParent`] for when `attachment_parent` is `None`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     fn debug(
         &self,
         attachment: ReportAttachmentRef<'_, A>,
@@ -527,41 +405,18 @@ pub trait AttachmentFormatterHook<A>: 'static + Send + Sync {
         fmt::Debug::fmt(&attachment.format_inner_unhooked(), formatter)
     }
 
-    /// Determines the preferred formatting style for this attachment.
+    /// Chooses the placement and priority of the attachment, and whether
+    /// [`display`](Self::display) or [`debug`](Self::debug) formats it.
     ///
-    /// This method allows the formatter to specify how the attachment should be
-    /// presented in the overall report structure (inline, in
-    /// appendix, not at all, etc.) The default implementation delegates to the
-    /// attachment's unhooked preference.
+    /// `report_formatting_function` is [`FormattingFunction::Display`] if the
+    /// report is formatted with `{}`, and [`FormattingFunction::Debug`] if it
+    /// is formatted with `{:?}`. For example, you can use it to only show an
+    /// attachment with `{:?}`.
     ///
-    /// # Arguments
-    ///
-    /// * `attachment` - Reference to the attachment
-    /// * `report_formatting_function` - Whether the overall report uses Display
-    ///   or Debug formatting
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     handlers::{AttachmentFormattingPlacement, AttachmentFormattingStyle, FormattingFunction},
-    ///     hooks::attachment_formatter::{AttachmentFormatterHook, AttachmentParent},
-    ///     report_attachment::ReportAttachmentRef,
-    /// };
-    ///
-    /// struct MyFormatter;
-    /// impl AttachmentFormatterHook<String> for MyFormatter {
-    ///     fn preferred_formatting_style(
-    ///         &self,
-    ///         _attachment: ReportAttachmentRef<'_, String>,
-    ///         formatting_function: FormattingFunction,
-    ///     ) -> AttachmentFormattingStyle {
-    ///         AttachmentFormattingStyle::new(formatting_function)
-    ///             .with_placement(AttachmentFormattingPlacement::InlineWithHeader { header: "Info" })
-    ///             .with_priority(100)
-    ///     }
-    /// }
-    /// ```
+    /// Attachments with a higher priority come first. Most attachments have
+    /// priority 0, and the source location has priority 20. See the [module
+    /// documentation](self) for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     fn preferred_formatting_style(
         &self,
         attachment: ReportAttachmentRef<'_, A>,
