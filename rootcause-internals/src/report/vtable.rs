@@ -40,9 +40,9 @@ use crate::{
 /// The following safety invariants are guaranteed to be upheld as long as this
 /// struct exists:
 ///
-/// * The fields `drop`, `clone_arc`, `strong_count`, `source`, `display`,
-///   `debug`, and `preferred_context_formatting_style` all point to the
-///   functions defined below
+/// * The fields `drop`, `clone_arc`, `strong_count`, `is_unique`, `source`,
+///   `display`, `debug`, and `preferred_context_formatting_style` all point to
+///   the functions defined below
 /// * The concrete pointers are all instantiated with the same context type `C`
 ///   and handler type `H` that were used to create this `ReportVtable`.
 pub(crate) struct ReportVtable {
@@ -63,6 +63,9 @@ pub(crate) struct ReportVtable {
     /// Gets the strong count of the [`triomphe::Arc<ReportData<C>>`] pointed to
     /// by this pointer.
     strong_count: unsafe fn(RawReportRef<'_>) -> usize,
+    /// Checks if the [`triomphe::Arc<ReportData<C>>`] pointed to by this pointer
+    /// is the only reference to the allocation.
+    is_unique: unsafe fn(RawReportRef<'_>) -> bool,
     /// Returns a reference to the source of the error using the `source` method
     /// on the handler.
     source: unsafe fn(RawReportRef<'_>) -> Option<&(dyn core::error::Error + 'static)>,
@@ -92,6 +95,7 @@ impl ReportVtable {
                 drop: drop::<C>,
                 clone_arc: clone_arc::<C>,
                 strong_count: strong_count::<C>,
+                is_unique: is_unique::<C>,
                 source: source::<C, H>,
                 display: display::<C, H>,
                 debug: debug::<C, H>,
@@ -204,6 +208,29 @@ impl ReportVtable {
             // @add-unsafe-context: RawReportRef
             // @add-unsafe-context: ReportData
             (self.strong_count)(ptr)
+        }
+    }
+
+    /// Checks if the [`triomphe::Arc<ReportData<C>>`] pointed to by this
+    /// pointer is the only reference to the allocation.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure:
+    ///
+    /// 1. This [`ReportVtable`] must be a vtable for the context type stored in
+    ///    the [`RawReportRef`].
+    #[inline]
+    pub(super) unsafe fn is_unique(&self, ptr: RawReportRef<'_>) -> bool {
+        // SAFETY: We know that `self.is_unique` points to the function
+        // `is_unique::<C>` below. That function's safety requirements are
+        // upheld:
+        // 1. Guaranteed by the caller
+        unsafe {
+            // @add-unsafe-context: is_unique
+            // @add-unsafe-context: RawReportRef
+            // @add-unsafe-context: ReportData
+            (self.is_unique)(ptr)
         }
     }
 
@@ -451,6 +478,30 @@ unsafe fn strong_count<'a, C: 'static>(ptr: RawReportRef<'a>) -> usize {
     };
 
     triomphe::ArcBorrow::strong_count(&arc_borrow)
+}
+
+/// Checks if the [`triomphe::Arc<ReportData<C>>`] pointed to by this pointer is
+/// the only reference to the allocation.
+///
+/// # Safety
+///
+/// The caller must ensure:
+///
+/// 1. The type `C` matches the actual context type stored in the [`ReportData`]
+unsafe fn is_unique<C: 'static>(ptr: RawReportRef<'_>) -> bool {
+    let ptr: *const ReportData<C> = ptr.as_ptr().cast::<ReportData<C>>();
+
+    // SAFETY: The pointer is valid and came from `Arc::into_raw` with the correct
+    // type (guaranteed by the caller), which fulfills the requirements for
+    // `ArcBorrow::from_ptr`.
+    let arc_borrow = unsafe {
+        // @add-unsafe-context: ReportData
+        triomphe::ArcBorrow::from_ptr(ptr)
+    };
+
+    // This must not be replaced with a check on `ArcBorrow::strong_count`, as that
+    // is a `Relaxed` load. `Arc::is_unique` uses `Acquire`.
+    arc_borrow.with_arc(triomphe::Arc::is_unique)
 }
 
 /// Gets the source error from a report using its handler's source
