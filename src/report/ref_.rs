@@ -22,48 +22,36 @@ mod limit_field_access {
 
     /// A reference to a [`Report`].
     ///
-    /// [`ReportRef`] is a lightweight, copyable reference to a report that
-    /// allows you to inspect report data without taking ownership. It's the
-    /// primary way to work with reports in a read-only manner.
+    /// It is created with [`Report::as_ref`], or from the children of a report. It
+    /// implements `Copy`, and most of its methods return references with the
+    /// full lifetime `'a`.
     ///
-    /// # Key Characteristics
-    ///
-    /// - **Always `Copy` + `Clone`**: Unlike [`Report`], all [`ReportRef`]
-    ///   instances can be freely copied regardless of their ownership marker
-    /// - **Lifetime-bound**: Tied to the lifetime of the underlying report
-    /// - **Type parameters**: Like [`Report`], has context type `C`, ownership
-    ///   marker `O`, and thread safety marker `T`
-    ///
-    /// # Ownership Markers
-    ///
-    /// The ownership marker on [`ReportRef`] indicates what the *underlying*
-    /// report's ownership status is:
-    ///
-    /// - [`Cloneable`]: The underlying report is shared (can use [`clone_arc`]
-    ///   to get an owned [`Report`])
-    /// - [`Uncloneable`]: The underlying report has unique ownership (cannot
-    ///   use [`clone_arc`])
-    ///
-    /// Note that when you create a [`ReportRef`] from a [`Report`] marked as
-    /// [`Mutable`], it becomes a [`ReportRef`] with the [`Uncloneable`] marker
-    /// to prevent cloning while mutable access exists.
+    /// The ownership is either [`Cloneable`] or [`Uncloneable`]. With a
+    /// [`Cloneable`] reference, you can use [`clone_arc`] to get a [`Report`]
+    /// that shares its data with the original one. References to a [`Mutable`]
+    /// report are [`Uncloneable`], because such a report has a single owner.
+    /// The children of a report are always [`Cloneable`].
     ///
     /// # Examples
     ///
+    /// Finding the original cause of a report:
+    ///
     /// ```
-    /// use rootcause::{ReportRef, markers::Uncloneable, prelude::*};
+    /// use rootcause::{ReportRef, markers::{Dynamic, Uncloneable}, prelude::*};
     ///
-    /// let report: Report = report!("error message");
+    /// fn root_cause(report: ReportRef<'_, Dynamic, Uncloneable>) -> String {
+    ///     match report.children().get(0) {
+    ///         Some(child) => root_cause(child.into_uncloneable()),
+    ///         None => report.format_current_context().to_string(),
+    ///     }
+    /// }
     ///
-    /// // Get a reference - this is Uncloneable because report is Mutable
-    /// let report_ref: ReportRef<'_, _, Uncloneable> = report.as_ref();
-    ///
-    /// // Inspect the report
-    /// println!("{}", report_ref);
-    /// assert_eq!(report_ref.children().len(), 0);
+    /// let report: Report<&str> = report!("Connection refused").context("Failed to load user");
+    /// assert_eq!(root_cause(report.as_ref().into_dynamic()), "Connection refused");
     /// ```
     ///
     /// [`Report`]: crate::Report
+    /// [`Report::as_ref`]: crate::Report::as_ref
     /// [`Cloneable`]: crate::markers::Cloneable
     /// [`Uncloneable`]: crate::markers::Uncloneable
     /// [`Mutable`]: crate::markers::Mutable
@@ -242,16 +230,8 @@ impl<'a, C: ?Sized, O, T> Clone for ReportRef<'a, C, O, T> {
 }
 
 impl<'a, C: Sized, O, T> ReportRef<'a, C, O, T> {
-    /// Returns a reference to the current context.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef};
-    /// # struct MyError;
-    /// # let report = report!(MyError).into_cloneable();
-    /// let report_ref: ReportRef<'_, MyError> = report.as_ref();
-    /// let context: &MyError = report_ref.current_context();
-    /// ```
+    /// Returns a reference to the context.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context(self) -> &'a C {
         let raw = self.as_raw_ref();
@@ -289,16 +269,8 @@ impl<'a, C: ?Sized, O, T> ReportRef<'a, C, O, T> {
         unsafe { ReportRef::<'a, C, O, T>::from_raw(raw) }
     }
 
-    /// Returns a reference to the child reports.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, report_collection::ReportCollection};
-    /// let report = report!("parent error").into_cloneable();
-    /// let report_ref: ReportRef<'_, _, _> = report.as_ref();
-    /// let children: &ReportCollection = report_ref.children();
-    /// assert_eq!(children.len(), 0); // The report has just been created, so it has no children
-    /// ```
+    /// Returns the children.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn children(self) -> &'a ReportCollection<Dynamic, T> {
         let raw = self.as_raw_ref().children();
@@ -316,15 +288,10 @@ impl<'a, C: ?Sized, O, T> ReportRef<'a, C, O, T> {
         }
     }
 
-    /// Returns a reference to the attachments.
+    /// Returns the attachments.
     ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, report_attachments::ReportAttachments};
-    /// # let report = report!("error with attachment").into_cloneable();
-    /// let report_ref: ReportRef<'_> = report.as_ref();
-    /// let attachments: &ReportAttachments = report_ref.attachments();
-    /// ```
+    /// See [`Report::attachments`](crate::Report::attachments) for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn attachments(self) -> &'a ReportAttachments<T> {
         let raw = self.as_raw_ref().attachments();
@@ -336,30 +303,10 @@ impl<'a, C: ?Sized, O, T> ReportRef<'a, C, O, T> {
         unsafe { ReportAttachments::<T>::from_raw_ref(raw) }
     }
 
-    /// Changes the context type of the [`ReportRef`] to [`Dynamic`].
+    /// Converts the context type to [`Dynamic`].
     ///
-    /// Calling this method is equivalent to calling `report.into()`, however
-    /// this method has been restricted to only change the context mode to
-    /// [`Dynamic`].
-    ///
-    /// This method can be useful to help with type inference or to improve code
-    /// readability, as it more clearly communicates intent.
-    ///
-    /// This method does not actually modify the report in any way. It only has
-    /// the effect of "forgetting" that the context actually has the
-    /// type `C`.
-    ///
-    /// To get back the report with a concrete `C` you can use the method
-    /// [`ReportRef::downcast_report`].
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::Dynamic};
-    /// # struct MyError;
-    /// # let report = report!(MyError).into_cloneable();
-    /// let report_ref: ReportRef<'_, MyError> = report.as_ref();
-    /// let dyn_report_ref: ReportRef<'_, Dynamic> = report_ref.into_dynamic();
-    /// ```
+    /// Use [`ReportRef::downcast_report`] to convert the reference back.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn into_dynamic(self) -> ReportRef<'a, Dynamic, O, T> {
         let raw = self.as_raw_ref();
@@ -378,33 +325,10 @@ impl<'a, C: ?Sized, O, T> ReportRef<'a, C, O, T> {
         }
     }
 
-    /// Changes the ownership mode of the [`ReportRef`] to [`Uncloneable`].
+    /// Converts the ownership to [`Uncloneable`].
     ///
-    /// Calling this method is equivalent to calling `report.into()`, however
-    /// this method has been restricted to only change the ownership mode to
-    /// [`Uncloneable`].
-    ///
-    /// This method can be useful to help with type inference or to improve code
-    /// readability, as it more clearly communicates intent.
-    ///
-    /// This method does not actually modify the report in any way. It only has
-    /// the effect of "forgetting" that the [`ReportRef`] references a report
-    /// that could potentially be cloned via [`clone_arc`].
-    ///
-    /// This is useful when you need a type that explicitly cannot use
-    /// [`clone_arc`], typically for API boundaries or when working with
-    /// mutable reports.
-    ///
-    /// [`clone_arc`]: ReportRef::clone_arc
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::{Uncloneable, Cloneable}};
-    /// # struct MyError;
-    /// # let report = report!(MyError).into_cloneable();
-    /// let report_ref: ReportRef<'_, MyError, Cloneable> = report.as_ref();
-    /// let dyn_report_ref: ReportRef<'_, MyError, Uncloneable> = report_ref.into_uncloneable();
-    /// ```
+    /// See [`ReportRef`] for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn into_uncloneable(self) -> ReportRef<'a, C, Uncloneable, T> {
         let raw = self.as_raw_ref();
@@ -420,30 +344,10 @@ impl<'a, C: ?Sized, O, T> ReportRef<'a, C, O, T> {
         unsafe { ReportRef::<C, Uncloneable, T>::from_raw(raw) }
     }
 
-    /// Changes the thread safety mode of the [`ReportRef`] to [`Local`].
+    /// Converts the thread safety to [`Local`].
     ///
-    /// Calling this method is equivalent to calling `report.into()`, however
-    /// this method has been restricted to only change the thread safety
-    /// mode to [`Local`].
-    ///
-    /// This method can be useful to help with type inference or to improve code
-    /// readability, as it more clearly communicates intent.
-    ///
-    /// This method does not actually modify the report in any way. It only has
-    /// the effect of "forgetting" that all objects in the [`ReportRef`] are
-    /// actually [`Send`] and [`Sync`].
-    ///
-    /// This is useful when you need to work with a report reference in a
-    /// context that doesn't require [`Send`] + [`Sync`], or when the report
-    /// may contain thread-local data that isn't actually being used.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::{SendSync, Local}};
-    /// # let report = report!("my error").into_cloneable();
-    /// let report_ref: ReportRef<'_, _, _, SendSync> = report.as_ref();
-    /// let local_report_ref: ReportRef<'_, _, _, Local> = report_ref.into_local();
-    /// ```
+    /// The reference can no longer be sent to another thread.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn into_local(self) -> ReportRef<'a, C, O, Local> {
         let raw = self.as_raw_ref();
@@ -459,224 +363,89 @@ impl<'a, C: ?Sized, O, T> ReportRef<'a, C, O, T> {
         unsafe { ReportRef::<C, O, Local>::from_raw(raw) }
     }
 
-    /// Returns an iterator over the complete report hierarchy including this
-    /// report.
+    /// Iterates over this report and all of its descendants.
     ///
-    /// The iterator yields this report first, followed by its descendants in
-    /// the depth-first pre-order guaranteed by [`ReportIter`]. Unlike
-    /// [`ReportRef::iter_sub_reports`], this method includes the report on
-    /// which it was called as the first item in the iteration.
-    ///
-    /// The ownership marker of the returned iterator references matches the
-    /// ownership of this report. If you need cloneable references, consider
-    /// using [`ReportRef::iter_sub_reports`] instead, which only iterates
-    /// over children but guarantees cloneable references.
-    ///
-    /// See also: [`ReportRef::iter_sub_reports`] for iterating only over child
-    /// reports with cloneable references.
-    ///
-    /// [`Uncloneable`]: crate::markers::Uncloneable
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::Uncloneable};
-    /// // Create base reports
-    /// let error1: Report = report!("error 1");
-    /// let error2: Report = report!("error 2");
-    ///
-    /// // Build hierarchy using .context() which creates new nodes
-    /// let with_context1 = error1.context("context for error 1");
-    /// let with_context2 = error2.context("context for error 2");
-    ///
-    /// // Create root that contains both context nodes as children
-    /// let mut root = report!("root error").context("context for root error");
-    /// root.children_mut()
-    ///     .push(with_context1.into_dynamic().into_cloneable());
-    /// root.children_mut()
-    ///     .push(with_context2.into_dynamic().into_cloneable());
-    ///
-    /// let root_ref: ReportRef<'_, &'static str, Uncloneable> = root.as_ref();
-    ///
-    /// let all_reports: Vec<String> = root_ref
-    ///     .iter_reports()
-    ///     .map(|report| report.format_current_context().to_string())
-    ///     .collect();
-    ///
-    /// assert_eq!(all_reports[0], "context for root error"); // Current report is included
-    /// assert_eq!(all_reports[1], "root error");
-    /// assert_eq!(all_reports[2], "context for error 1");
-    /// assert_eq!(all_reports.len(), 6);
-    /// ```
+    /// See [`ReportIter`] for the order. The returned references have the same
+    /// ownership as this one. Use [`ReportRef::iter_sub_reports`] if you need
+    /// [`Cloneable`] references. See
+    /// [`Report::iter_reports`](crate::Report::iter_reports) for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn iter_reports(self) -> ReportIter<'a, O, T> {
         let stack = vec![self.into_dynamic()];
         ReportIter::from_raw(stack)
     }
 
-    /// Returns an iterator over child reports in the report hierarchy
-    /// (excluding this report).
+    /// Iterates over all descendants of this report.
     ///
-    /// The iterator yields the descendants of this report in the depth-first
-    /// pre-order guaranteed by [`ReportIter`].
-    /// Unlike [`ReportRef::iter_reports`], this method does NOT include the
-    /// report on which it was called - only its descendants.
-    ///
-    /// This method always returns cloneable report references, making it
-    /// suitable for scenarios where you need to store or pass around the
-    /// report references.
-    ///
-    /// See also: [`ReportRef::iter_reports`] for iterating over all reports
-    /// including the current one.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::Uncloneable};
-    /// // Create base reports
-    /// let error1: Report = report!("error 1");
-    /// let error2: Report = report!("error 2");
-    ///
-    /// // Build hierarchy using .context() which creates new nodes
-    /// let with_context1 = error1.context("context for error 1");
-    /// let with_context2 = error2.context("context for error 2");
-    ///
-    /// // Create root that contains both context nodes as children
-    /// let mut root = report!("root error").context("context for root error");
-    /// root.children_mut()
-    ///     .push(with_context1.into_dynamic().into_cloneable());
-    /// root.children_mut()
-    ///     .push(with_context2.into_dynamic().into_cloneable());
-    ///
-    /// let root_ref: ReportRef<'_, &'static str, Uncloneable> = root.as_ref();
-    ///
-    /// let sub_reports: Vec<String> = root_ref
-    ///     .iter_sub_reports()
-    ///     .map(|report| report.format_current_context().to_string())
-    ///     .collect();
-    ///
-    /// // Current "root" report is NOT included in the results
-    /// assert_eq!(sub_reports[0], "root error");
-    /// assert_eq!(sub_reports[1], "context for error 1");
-    /// assert_eq!(sub_reports.len(), 5);
-    /// ```
+    /// See [`ReportIter`] for the order. The returned references are always
+    /// [`Cloneable`]. See
+    /// [`Report::iter_sub_reports`](crate::Report::iter_sub_reports) for an
+    /// example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn iter_sub_reports(self) -> ReportIter<'a, Cloneable, T> {
         let stack = self.children().iter().rev().collect();
         ReportIter::from_raw(stack)
     }
 
-    /// Returns the [`TypeId`] of the current context.
+    /// Returns the [`TypeId`] of the context.
     ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::Dynamic};
-    /// # use core::any::TypeId;
-    /// # struct MyError;
-    /// # let report = report!(MyError).into_cloneable();
-    /// let report_ref: ReportRef<'_, MyError> = report.as_ref();
-    /// let type_id = report_ref.current_context_type_id();
-    /// assert_eq!(type_id, TypeId::of::<MyError>());
-    ///
-    /// let report_ref: ReportRef<'_, Dynamic> = report_ref.into_dynamic();
-    /// let type_id = report_ref.current_context_type_id();
-    /// assert_eq!(type_id, TypeId::of::<MyError>());
-    /// ```
+    /// See
+    /// [`Report::current_context_type_id`](crate::Report::current_context_type_id)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context_type_id(self) -> TypeId {
         self.as_raw_ref().context_type_id()
     }
 
-    /// Returns the [`core::any::type_name`] of the current context.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::Dynamic};
-    /// # use core::any::TypeId;
-    /// # struct MyError;
-    /// # let report = report!(MyError).into_cloneable();
-    /// let report_ref: ReportRef<'_, MyError> = report.as_ref();
-    /// let type_name = report_ref.current_context_type_name();
-    /// assert_eq!(type_name, core::any::type_name::<MyError>());
-    ///
-    /// let report_ref: ReportRef<'_, Dynamic> = report_ref.into_dynamic();
-    /// let type_name = report_ref.current_context_type_name();
-    /// assert_eq!(type_name, core::any::type_name::<MyError>());
-    /// ```
+    /// Returns the name of the type of the context, as returned by
+    /// [`core::any::type_name`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context_type_name(self) -> &'static str {
         self.as_raw_ref().context_type_name()
     }
 
-    /// Returns a [`&dyn Any`](Any) view of the current context.
+    /// Returns the context as a [`&dyn Any`](Any).
     ///
-    /// This is the most general accessor for the current context: it works
-    /// whether the context type `C` is known at compile time or erased to
-    /// [`Dynamic`]. The returned reference can be downcast using
-    /// `<dyn Any>::downcast_ref` and interoperates with
-    /// any code that accepts `&dyn Any`.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::Dynamic};
-    /// # use core::any::Any;
-    /// # struct MyError;
-    /// # let report = report!(MyError).into_cloneable();
-    /// let report_ref: ReportRef<'_, MyError> = report.as_ref();
-    /// let any: &dyn Any = report_ref.current_context_as_any();
-    /// assert!(any.is::<MyError>());
-    ///
-    /// // Also works for Dynamic reports
-    /// let dyn_ref: ReportRef<'_, Dynamic> = report_ref.into_dynamic();
-    /// let any: &dyn Any = dyn_ref.current_context_as_any();
-    /// assert_eq!(any.downcast_ref::<MyError>().map(|_| ()), Some(()));
-    /// ```
+    /// See
+    /// [`Report::current_context_as_any`](crate::Report::current_context_as_any)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context_as_any(self) -> &'a (dyn Any + 'static) {
         self.as_raw_ref().context_as_any()
     }
 
-    /// Returns the [`TypeId`] of the handler used for the current context.
+    /// Returns the [`TypeId`] of the [handler](crate::handlers) that formats
+    /// the context.
     ///
-    /// This can be useful for debugging or introspection to understand which
-    /// handler was used to format the context.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::{Uncloneable, SendSync}};
-    /// # use core::any::TypeId;
-    /// let report = Report::new_sendsync_custom::<handlers::Debug>("error message");
-    /// let report_ref: ReportRef<'_, &'static str, Uncloneable> = report.as_ref();
-    /// let handler_type = report_ref.current_context_handler_type_id();
-    /// assert_eq!(handler_type, TypeId::of::<handlers::Debug>());
-    /// ```
+    /// See
+    /// [`Report::current_context_handler_type_id`](crate::Report::current_context_handler_type_id)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context_handler_type_id(self) -> TypeId {
         self.as_raw_ref().context_handler_type_id()
     }
 
-    /// Returns the error source if the context implements [`Error`].
+    /// Returns the [`source`](core::error::Error::source) of the context.
     ///
-    /// [`Error`]: core::error::Error
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef};
-    /// # let report = report!("error message").into_cloneable();
-    /// let report_ref: ReportRef<'_> = report.as_ref();
-    /// let source: Option<&dyn core::error::Error> = report_ref.current_context_error_source();
-    /// ```
+    /// See
+    /// [`Report::current_context_error_source`](crate::Report::current_context_error_source)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn current_context_error_source(self) -> Option<&'a (dyn core::error::Error + 'static)> {
         self.as_raw_ref().context_source()
     }
 
-    /// Formats the current context with hook processing.
+    /// Formats only the context, without attachments and children.
     ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef};
-    /// # let report = report!("error message").into_cloneable();
-    /// let report_ref: ReportRef<'_> = report.as_ref();
-    /// let formatted = report_ref.format_current_context();
-    /// println!("{formatted}");
-    /// ```
+    /// See
+    /// [`Report::format_current_context`](crate::Report::format_current_context)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn format_current_context(self) -> impl core::fmt::Display + core::fmt::Debug {
         format_helper(
@@ -686,16 +455,10 @@ impl<'a, C: ?Sized, O, T> ReportRef<'a, C, O, T> {
         )
     }
 
-    /// Formats the current context without hook processing.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef};
-    /// # let report = report!("error message").into_cloneable();
-    /// let report_ref: ReportRef<'_> = report.as_ref();
-    /// let formatted = report_ref.format_current_context_unhooked();
-    /// println!("{formatted}");
-    /// ```
+    /// Like [`ReportRef::format_current_context`], but ignores the installed
+    /// [context formatters](crate::hooks::context_formatter) and always uses
+    /// the [handler](crate::handlers) of the context.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn format_current_context_unhooked(self) -> impl core::fmt::Display + core::fmt::Debug {
         format_helper(
@@ -705,31 +468,11 @@ impl<'a, C: ?Sized, O, T> ReportRef<'a, C, O, T> {
         )
     }
 
-    /// Formats the entire report using a specific report formatting hook.
+    /// Formats the report with the given formatter, instead of the installed
+    /// one.
     ///
-    /// This method allows you to format a report with a custom formatter
-    /// without globally registering it. This is useful for:
-    /// - One-off custom formatting
-    /// - Testing different formatters
-    /// - Using different formatters in different parts of your application
-    ///
-    /// Unlike the default [`Display`](core::fmt::Display) and
-    /// [`Debug`](core::fmt::Debug) implementations which use the
-    /// globally registered hook, this method uses the hook you provide
-    /// directly.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{hooks::builtin_hooks::report_formatter::DefaultReportFormatter, prelude::*};
-    ///
-    /// let report = report!("error message").into_cloneable();
-    /// let report_ref = report.as_ref();
-    ///
-    /// // Format with ASCII-only output (no Unicode or ANSI colors)
-    /// let formatted = report_ref.format_with(&DefaultReportFormatter::ASCII);
-    /// println!("{}", formatted);
-    /// ```
+    /// See [`Report::format_with`](crate::Report::format_with) for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn format_with<H: crate::hooks::report_formatter::ReportFormatter>(
         self,
@@ -747,26 +490,13 @@ impl<'a, C: ?Sized, O, T> ReportRef<'a, C, O, T> {
         )
     }
 
-    /// Gets the preferred formatting style for the context with hook
-    /// processing.
+    /// Returns how the context should be formatted, when the report itself is
+    /// formatted with the given function.
     ///
-    /// # Arguments
-    ///
-    /// - `report_formatting_function`: Whether the report in which this context
-    ///   will be embedded is being formatted using [`Display`] formatting or
-    ///   [`Debug`]
-    ///
-    /// [`Display`]: core::fmt::Display
-    /// [`Debug`]: core::fmt::Debug
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef};
-    /// # let report = report!("error message").into_cloneable();
-    /// let report_ref: ReportRef<'_> = report.as_ref();
-    /// let style =
-    ///     report_ref.preferred_context_formatting_style(handlers::FormattingFunction::Display);
-    /// ```
+    /// See
+    /// [`Report::preferred_context_formatting_style`](crate::Report::preferred_context_formatting_style)
+    /// for more information.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn preferred_context_formatting_style(
         self,
@@ -778,26 +508,10 @@ impl<'a, C: ?Sized, O, T> ReportRef<'a, C, O, T> {
         )
     }
 
-    /// Gets the preferred formatting style for the context without hook
-    /// processing.
-    ///
-    /// # Arguments
-    ///
-    /// - `report_formatting_function`: Whether the report in which this context
-    ///   will be embedded is being formatted using [`Display`] formatting or
-    ///   [`Debug`]
-    ///
-    /// [`Display`]: core::fmt::Display
-    /// [`Debug`]: core::fmt::Debug
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef};
-    /// # let report = report!("error message").into_cloneable();
-    /// let report_ref: ReportRef<'_> = report.as_ref();
-    /// let style = report_ref
-    ///     .preferred_context_formatting_style_unhooked(handlers::FormattingFunction::Display);
-    /// ```
+    /// Like [`ReportRef::preferred_context_formatting_style`], but ignores the
+    /// installed [context formatters](crate::hooks::context_formatter) and
+    /// always uses the [handler](crate::handlers) of the context.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn preferred_context_formatting_style_unhooked(
         self,
@@ -807,15 +521,12 @@ impl<'a, C: ?Sized, O, T> ReportRef<'a, C, O, T> {
             .preferred_context_formatting_style(report_formatting_function)
     }
 
-    /// Returns the number of references to this report.
+    /// Returns the number of owned [`Report`](crate::Report)s that share this
+    /// allocation.
     ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef};
-    /// let mut report: Report = report!("error message");
-    /// let report_ref: ReportRef<'_, _, _> = report.as_ref();
-    /// assert_eq!(report_ref.strong_count(), 1); // The report has just been created, so it has a single owner
-    /// ```
+    /// See [`Report::strong_count`](crate::Report::strong_count) for an
+    /// example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn strong_count(self) -> usize {
         self.as_raw_ref().strong_count()
@@ -823,21 +534,12 @@ impl<'a, C: ?Sized, O, T> ReportRef<'a, C, O, T> {
 }
 
 impl<'a, O, T> ReportRef<'a, Dynamic, O, T> {
-    /// Attempts to downcast the current context to a specific type.
+    /// Returns a reference to the context if it is of type `C`.
     ///
-    /// Returns `Some(&C)` if the current context is of type `C`, otherwise
-    /// returns `None`.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::Dynamic};
-    /// # struct MyError;
-    /// # let report = report!(MyError).into_cloneable();
-    /// let report_ref: ReportRef<'_, MyError> = report.as_ref();
-    /// let dyn_report_ref: ReportRef<'_, Dynamic> = report_ref.into_dynamic();
-    /// let context: Option<&MyError> = dyn_report_ref.downcast_current_context();
-    /// assert!(context.is_some());
-    /// ```
+    /// See
+    /// [`Report::downcast_current_context`](crate::Report::downcast_current_context)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn downcast_current_context<C>(self) -> Option<&'a C>
     where
@@ -847,31 +549,16 @@ impl<'a, O, T> ReportRef<'a, Dynamic, O, T> {
         Some(report.current_context())
     }
 
-    /// Downcasts the current context to a specific type without checking.
+    /// Like [`ReportRef::downcast_current_context`], but does not check the
+    /// type.
     ///
     /// # Safety
     ///
     /// The caller must ensure:
     ///
-    /// 1. The current context is actually of type `C` (can be verified by
-    ///    calling [`current_context_type_id()`] first)
-    ///
-    /// [`current_context_type_id()`]: ReportRef::current_context_type_id
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::Dynamic};
-    /// # use core::any::TypeId;
-    /// # struct MyError;
-    /// # let report = report!(MyError).into_dynamic().into_cloneable();
-    /// let report_ref: ReportRef<'_, Dynamic> = report.as_ref();
-    ///
-    /// // Verify the type first
-    /// if report_ref.current_context_type_id() == TypeId::of::<MyError>() {
-    ///     // SAFETY: We verified the type matches
-    ///     let context: &MyError = unsafe { report_ref.downcast_current_context_unchecked() };
-    /// }
-    /// ```
+    /// 1. The current context is of type `C`. You can check this with
+    ///    [`ReportRef::current_context_type_id`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub unsafe fn downcast_current_context_unchecked<C>(self) -> &'a C
     where
@@ -887,21 +574,12 @@ impl<'a, O, T> ReportRef<'a, Dynamic, O, T> {
         }
     }
 
-    /// Attempts to downcast the report to a specific context type.
+    /// Converts the context type from [`Dynamic`] to `C`, if the context is of
+    /// that type.
     ///
-    /// Returns `Some(report_ref)` if the current context is of type `C`,
-    /// otherwise returns `None`.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::Dynamic};
-    /// # struct MyError;
-    /// # let report = report!(MyError).into_cloneable();
-    /// let report_ref: ReportRef<'_, MyError> = report.as_ref();
-    /// let dyn_report_ref: ReportRef<'_, Dynamic> = report_ref.into_dynamic();
-    /// let downcasted: Option<ReportRef<'_, MyError>> = dyn_report_ref.downcast_report::<MyError>();
-    /// assert!(downcasted.is_some());
-    /// ```
+    /// See [`Report::downcast_report`](crate::Report::downcast_report) for an
+    /// example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn downcast_report<C>(self) -> Option<ReportRef<'a, C, O, T>>
     where
@@ -918,31 +596,15 @@ impl<'a, O, T> ReportRef<'a, Dynamic, O, T> {
         }
     }
 
-    /// Downcasts the report to a specific context type without checking.
+    /// Like [`ReportRef::downcast_report`], but does not check the type.
     ///
     /// # Safety
     ///
     /// The caller must ensure:
     ///
-    /// 1. The current context is actually of type `C` (can be verified by
-    ///    calling [`current_context_type_id()`] first)
-    ///
-    /// [`current_context_type_id()`]: ReportRef::current_context_type_id
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, ReportRef, markers::Dynamic};
-    /// # use core::any::TypeId;
-    /// # struct MyError;
-    /// # let report = report!(MyError).into_dynamic().into_cloneable();
-    /// let report_ref: ReportRef<'_, Dynamic> = report.as_ref();
-    ///
-    /// // Verify the type first
-    /// if report_ref.current_context_type_id() == TypeId::of::<MyError>() {
-    ///     // SAFETY: We verified the type matches
-    ///     let downcasted = unsafe { report_ref.downcast_report_unchecked::<MyError>() };
-    /// }
-    /// ```
+    /// 1. The current context is of type `C`. You can check this with
+    ///    [`ReportRef::current_context_type_id`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub unsafe fn downcast_report_unchecked<C>(self) -> ReportRef<'a, C, O, T>
     where
@@ -963,29 +625,12 @@ impl<'a, O, T> ReportRef<'a, Dynamic, O, T> {
 }
 
 impl<'a, C: ?Sized, T> ReportRef<'a, C, Cloneable, T> {
-    /// Clones the underlying [`triomphe::Arc`] of the report, returning
-    /// a new owned [`Report`] that references the same root node.
+    /// Returns a [`Report`] that shares its data with the original one.
     ///
-    /// This method is only available when the ownership marker is
-    /// [`Cloneable`], indicating that the underlying report can be safely
-    /// cloned.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{ReportRef, markers::Cloneable, prelude::*};
-    ///
-    /// let report1: Report<_, Cloneable> = report!("error").into_cloneable();
-    /// let report_ref: ReportRef<'_, _, Cloneable> = report1.as_ref();
-    ///
-    /// // Clone the Arc to get a new owned Report
-    /// let report2: Report<_, Cloneable> = report_ref.clone_arc();
-    ///
-    /// // Both reports reference the same underlying data
-    /// assert_eq!(format!("{}", report1), format!("{}", report2));
-    /// ```
-    ///
-    /// [`Cloneable`]: crate::markers::Cloneable
+    /// This only increments a reference count. See
+    /// [`Report::iter_sub_reports`](crate::Report::iter_sub_reports) for an
+    /// example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn clone_arc(self) -> Report<C, Cloneable, T> {
         let raw = self.as_raw_ref();
@@ -1028,50 +673,17 @@ impl<'a, C: ?Sized, O, T> core::fmt::Debug for ReportRef<'a, C, O, T> {
 }
 
 impl<'a, C: ?Sized, O> ReportRef<'a, C, O, SendSync> {
-    /// Returns a `Send + Sync` `&dyn Error` view of this report reference.
-    ///
-    /// The returned trait object formats using the report's [`Display`] and
-    /// [`Debug`] implementations and returns [`None`] from [`Error::source`].
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::prelude::*;
-    /// use std::error::Error;
-    ///
-    /// let report: Report = report!("file missing");
-    /// let report_ref = report.as_ref();
-    /// let err: &(dyn Error + Send + Sync) = report_ref.as_dyn_error();
-    /// assert!(err.to_string().contains("file missing"));
-    /// ```
-    ///
-    /// [`Display`]: core::fmt::Display
-    /// [`Debug`]: core::fmt::Debug
-    /// [`Error::source`]: core::error::Error::source
+    /// Like [`Report::as_dyn_error`](crate::Report::as_dyn_error).
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn as_dyn_error(&self) -> &(dyn core::error::Error + Send + Sync + 'a) {
         ErrorNoSourceWrapper::new(self)
     }
 }
 
 impl<'a, C: ?Sized, O> ReportRef<'a, C, O, Local> {
-    /// Returns a `&dyn Error` view of this report reference.
-    ///
-    /// The returned trait object formats using the report's [`Display`] and
-    /// [`Debug`] implementations and returns [`None`] from [`Error::source`].
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{prelude::*, markers::Local};
-    /// use std::error::Error;
-    ///
-    /// let report: Report<_, _, Local> = report!("file missing").into_local();
-    /// let report_ref = report.as_ref();
-    /// let err: &dyn Error = report_ref.as_dyn_error();
-    /// assert!(err.to_string().contains("file missing"));
-    /// ```
-    ///
-    /// [`Display`]: core::fmt::Display
-    /// [`Debug`]: core::fmt::Debug
-    /// [`Error::source`]: core::error::Error::source
+    /// Like [`Report::as_dyn_error`](crate::Report::as_dyn_error), but the
+    /// trait object is not `Send + Sync`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn as_dyn_error(&self) -> &(dyn core::error::Error + 'a) {
         ErrorNoSourceWrapper::new(self)
     }
