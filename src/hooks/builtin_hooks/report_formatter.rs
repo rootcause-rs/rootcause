@@ -69,9 +69,9 @@ use crate::{
 /// let mut formatter = DefaultReportFormatter::ASCII;
 /// formatter.report_header = "Error report:\n";
 ///
-/// let report: Report = report!("Connection lost");
+/// let report: Report = report!("Build failed");
 /// let output = report.format_with(&formatter).to_string();
-/// assert!(output.starts_with("Error report:\no  Connection lost\n"));
+/// assert!(output.starts_with("Error report:\no  Build failed\n"));
 /// ```
 #[derive(Debug)]
 #[non_exhaustive]

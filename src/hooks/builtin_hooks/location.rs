@@ -6,7 +6,7 @@
 //! ```
 //! use rootcause::{hooks::builtin_hooks::location::Location, prelude::*};
 //!
-//! let report: Report = report!("Connection lost");
+//! let report: Report = report!("Unexpected token");
 //! let line = line!() - 1;
 //!
 //! let location: Option<&Location> = report
@@ -124,7 +124,7 @@ impl AttachmentHandler<Location> for LocationHandler {
 ///     .install()
 ///     .expect("hooks are already installed");
 ///
-/// let report: Report = report!("Connection lost");
+/// let report: Report = report!("Plugin failed to load");
 /// let second = report.attachments().get(1).unwrap();
 /// assert!(second.downcast_inner::<Location>().is_some());
 /// ```

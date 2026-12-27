@@ -24,7 +24,7 @@
 //!         .install()
 //!         .expect("hooks are already installed");
 //!
-//!     let report: Report = report!("Connection lost");
+//!     let report: Report = report!("Failed to start the worker");
 //!     assert!(report.to_string().contains("thread: main"));
 //! }
 //! ```
@@ -228,7 +228,7 @@ impl Hooks {
     ///     .install()
     ///     .expect("hooks are already installed");
     ///
-    /// let report: Report = report!("Connection lost");
+    /// let report: Report = report!("Payment was declined");
     /// assert!(report.attachments().is_empty());
     /// ```
     #[track_caller]
@@ -271,7 +271,7 @@ impl Hooks {
     ///
     /// // The closure runs when the report is created
     /// REQUEST_ID.set(17);
-    /// let report: Report = report!("Connection lost");
+    /// let report: Report = report!("Disk is full");
     /// REQUEST_ID.set(18);
     /// assert!(report.to_string().contains("request ID: 17"));
     /// ```
@@ -415,7 +415,7 @@ impl Hooks {
     /// let previous = Hooks::new().attachment_collector(|| "version: 2").replace();
     /// assert!(previous.is_some());
     ///
-    /// let report: Report = report!("Connection lost");
+    /// let report: Report = report!("Upload was interrupted");
     /// assert!(report.to_string().contains("version: 2"));
     /// # // Miri reports a memory leak if the previous hooks are not freed
     /// # // SAFETY: This program has only one thread, and it is not using the hooks
@@ -454,17 +454,17 @@ impl Hooks {
 ///     prelude::*,
 /// };
 ///
-/// let report: Report = report!("Connection lost");
+/// let report: Report = report!("Cache is corrupt");
 /// Hooks::new().install().expect("hooks are already installed");
 ///
 /// let original: HooksHandle = Hooks::new()
 ///     .report_formatter(DefaultReportFormatter::ASCII)
 ///     .replace()
 ///     .expect("hooks were installed above");
-/// assert!(report.to_string().contains("o  Connection lost"));
+/// assert!(report.to_string().contains("o  Cache is corrupt"));
 ///
 /// let ascii: Option<HooksHandle> = original.replace();
-/// assert!(report.to_string().contains("● Connection lost"));
+/// assert!(report.to_string().contains("● Cache is corrupt"));
 /// # // Miri reports a memory leak if the replaced hooks are not freed
 /// # // SAFETY: This program has only one thread, and it is not using the hooks
 /// # unsafe { ascii.unwrap().reclaim() };

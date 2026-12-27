@@ -247,7 +247,7 @@ where
 ///     .install()
 ///     .expect("hooks are already installed");
 ///
-/// let report: Report = report!("Connection lost");
+/// let report: Report = report!("Request queue is full");
 /// assert!(format!("{report:?}").contains("Load { active_requests: 17 }"));
 /// ```
 pub trait AttachmentCollector<A>: 'static + Send + Sync {

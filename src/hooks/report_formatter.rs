@@ -12,11 +12,11 @@
 //! ```
 //! use rootcause::{hooks::builtin_hooks::report_formatter::DefaultReportFormatter, prelude::*};
 //!
-//! let report: Report = report!("Connection lost");
-//! assert!(report.to_string().contains("● Connection lost"));
+//! let report: Report = report!("Unknown command");
+//! assert!(report.to_string().contains("● Unknown command"));
 //!
 //! let ascii = report.format_with(&DefaultReportFormatter::ASCII).to_string();
-//! assert!(ascii.contains("o  Connection lost"));
+//! assert!(ascii.contains("o  Unknown command"));
 //! ```
 //!
 //! To change how the values of one type are formatted, use a [`context_formatter`]
@@ -97,10 +97,10 @@ use crate::{
 ///     }
 /// }
 ///
-/// let report: Report<&str> = report!("Connection lost").context("Failed to load the user");
+/// let report: Report<&str> = report!("User not found").context("Failed to load the user");
 /// assert_eq!(
 ///     report.format_with(&SingleLine).to_string(),
-///     "Failed to load the user: Connection lost"
+///     "Failed to load the user: User not found"
 /// );
 /// ```
 pub trait ReportFormatter: 'static + Send + Sync + fmt::Debug {

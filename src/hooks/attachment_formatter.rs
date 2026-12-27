@@ -55,7 +55,7 @@
 //!     .expect("hooks are already installed");
 //!
 //! let log = ServerLog("12:00 started\n12:01 out of memory".to_string());
-//! let report: Report = report!("Connection lost").attach(log);
+//! let report: Report = report!("Server crashed").attach(log);
 //! println!("{report}");
 //! # let output = report.to_string();
 //! # assert!(output.contains("╰ See Server log #1 below"));
@@ -65,7 +65,7 @@
 //! This prints:
 //!
 //! ```text
-//!  ● Connection lost
+//!  ● Server crashed
 //!  ├ src/main.rs:35
 //!  ╰ See Server log #1 below
 //!
@@ -206,7 +206,7 @@ where
 ///     .install()
 ///     .expect("hooks are already installed");
 ///
-/// let report: Report = report!("Connection lost").attach("host: db1").attach("port: 5432");
+/// let report: Report = report!("Failed to open the database").attach("host: db1").attach("port: 5432");
 /// assert!(report.to_string().contains("[2 of 2] port: 5432"));
 ///
 /// let attachment = report.attachments().get(1).unwrap();
