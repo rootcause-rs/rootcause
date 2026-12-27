@@ -52,7 +52,7 @@ mod limit_field_access {
         /// 4. If `T = SendSync`: The attachment embedded in the
         ///    [`RawAttachment`] must be `Send + Sync`.
         raw: RawAttachment,
-        _attachment: PhantomData<Attachment>,
+        _attachment: PhantomData<fn(Attachment) -> Attachment>,
         _thread_safety: PhantomData<ThreadSafety>,
     }
 

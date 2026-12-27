@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fixed a data race in `Report::try_into_mutable` when another thread had just dropped its clone of the report [#207](https://github.com/rootcause-rs/rootcause/issues/207).
+- Fixed a soundness issue where the report, attachment and collection types were covariant in their context or attachment type. This made it possible for safe code to access a value as a different type if the types only differed in higher-ranked lifetimes. The types are now invariant [#206](https://github.com/rootcause-rs/rootcause/issues/206).
 
 ### Removed
 

@@ -107,7 +107,7 @@ mod limit_field_access {
         /// 8. If `T = SendSync`: All contexts and attachments in the report and
         ///    all sub-reports must be `Send+Sync`.
         raw: RawReport,
-        _context: PhantomData<Context>,
+        _context: PhantomData<fn(Context) -> Context>,
         _ownership: PhantomData<Ownership>,
         _thread_safety: PhantomData<ThreadSafety>,
     }
