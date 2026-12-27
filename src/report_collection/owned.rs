@@ -58,7 +58,7 @@ mod limit_field_access {
         ///    invariant number 5 is upheld for the entire lifetime of the `&'a
         ///    mut Vec<RawReport>`.
         raw: Vec<RawReport>,
-        _context: PhantomData<Context>,
+        _context: PhantomData<fn(Context) -> Context>,
         _thread_safety: PhantomData<ThreadSafety>,
     }
 

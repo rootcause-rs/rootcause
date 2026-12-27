@@ -100,7 +100,7 @@ mod limit_field_access {
         /// 8. If `T = Local`: No other references to this report are allowed to
         ///    have `T = SendSync`
         raw: RawReportMut<'a>,
-        _context: PhantomData<Context>,
+        _context: PhantomData<fn(Context) -> Context>,
         _thread_safety: PhantomData<ThreadSafety>,
     }
 
