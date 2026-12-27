@@ -17,15 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `DefaultReportFormatter` now populates the `AttachmentParent` argument when invoking `AttachmentFormatterHook::display`/`debug` (previously always `None`), exposing the parent report and the attachment's pre-sort index. [#163](https://github.com/rootcause-rs/rootcause/pull/163).
 
-### Fixed
-
-- Fixed a data race in `Report::try_into_mutable` when another thread had just dropped its clone of the report [#207](https://github.com/rootcause-rs/rootcause/issues/207).
-- Fixed a soundness issue where the report, attachment and collection types were covariant in their context or attachment type. This made it possible for safe code to access a value as a different type if the types only differed in higher-ranked lifetimes. The types are now invariant [#206](https://github.com/rootcause-rs/rootcause/issues/206).
-
 ### Removed
 
 - The `Deref<Target = dyn Error>` impls on `Report`, `ReportRef`, and `ReportMut` (added in 0.13.0), which broke type inference and interfered with `into_report()` and `Report::from(...)`. Use `as_dyn_error()` or the `AsRef<dyn Error>` impls instead [#189](https://github.com/rootcause-rs/rootcause/pull/189).
 - The compatibility modules for error-stack v0.5, v0.6, and v0.7 (`compat-error-stack05`, `compat-error-stack06`, and `compat-error-stack07` feature flags). All error-stack versions before 0.8.0 are affected by the soundness issue [RUSTSEC-2026-0198](https://rustsec.org/advisories/RUSTSEC-2026-0198); use the new `compat-error-stack08` module instead [#191](https://github.com/rootcause-rs/rootcause/pull/191).
+
+## [0.13.1] - 2026-12-27
+
+### Fixed
+
+- Fixed a data race in `Report::try_into_mutable` when another thread had just dropped its clone of the report [#207](https://github.com/rootcause-rs/rootcause/issues/207).
+- Fixed a soundness issue where the report, attachment and collection types were covariant in their context or attachment type. This made it possible for safe code to access a value as a different type if the types only differed in higher-ranked lifetimes. The types are now invariant [#206](https://github.com/rootcause-rs/rootcause/issues/206).
 
 ## [0.13.0] - 2026-06-14
 
@@ -43,6 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fixed cross-compilation support in `rootcause-backtrace` by detecting the path separator from `Location::caller()` at compile time instead of from a build-script-recorded host constant [#134](https://github.com/rootcause-rs/rootcause/pull/134).
+
+## [0.12.2] - 2026-12-27
+
+### Fixed
+
+- Fixed a data race in `Report::try_into_mutable` when another thread had just dropped its clone of the report [#207](https://github.com/rootcause-rs/rootcause/issues/207).
+- Fixed a soundness issue where the report, attachment and collection types were covariant in their context or attachment type. This made it possible for safe code to access a value as a different type if the types only differed in higher-ranked lifetimes. The types are now invariant [#206](https://github.com/rootcause-rs/rootcause/issues/206).
 
 ## [0.12.1] - 2026-02-19
 
@@ -225,8 +234,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release
 
-[Unreleased]: https://github.com/rootcause-rs/rootcause/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/rootcause-rs/rootcause/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/rootcause-rs/rootcause/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/rootcause-rs/rootcause/compare/v0.12.1...v0.13.0
+[0.12.2]: https://github.com/rootcause-rs/rootcause/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/rootcause-rs/rootcause/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/rootcause-rs/rootcause/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/rootcause-rs/rootcause/compare/v0.11.0...v0.11.1
