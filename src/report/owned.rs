@@ -36,9 +36,9 @@ mod limit_field_access {
     /// value. The attachments are details about the error, and the children are
     /// the reports that caused it.
     ///
-    /// Reports are normally created with [`report!`](crate::report!), or by
-    /// calling one of the [`ResultExt`](crate::prelude::ResultExt) methods on a
-    /// `Result`.
+    /// Reports are normally created with [`report!`](crate::report!), with the
+    /// `?` operator, or with one of the
+    /// [`ResultExt`](crate::prelude::ResultExt) methods on a `Result`.
     ///
     /// # Examples
     ///
@@ -85,17 +85,29 @@ mod limit_field_access {
     ///   [`SendSync`] reports can be sent to other threads. All of their
     ///   contexts and attachments must be `Send + Sync`.
     ///
-    /// A report has the size of a pointer, so `Result<T, Report>` stays small.
+    /// A report has the size of a pointer, so `Result<T, Report>` stays small. The
+    /// [`rootcause-internals`] crate describes how the data is stored.
     ///
-    /// The type parameters can be converted without allocating or copying the
-    /// report. [`From`] is also implemented for these conversions and their
-    /// combinations, so `?` and `.into()` work as well:
+    /// # Conversions
     ///
-    /// - [`into_dynamic`](Report::into_dynamic), which is reversed by
-    ///   [`downcast_report`](Report::downcast_report)
-    /// - [`into_cloneable`](Report::into_cloneable), which is reversed by
-    ///   [`try_into_mutable`](Report::try_into_mutable)
-    /// - [`into_local`](Report::into_local), which cannot be reversed
+    /// These conversions of the type parameters always succeed, and do not allocate
+    /// or copy the report. [`From`] is implemented for them and their combinations,
+    /// so `?` and `.into()` also work. The opposite direction needs a check or a
+    /// new report:
+    ///
+    /// - [`into_dynamic`](Report::into_dynamic). The opposite is
+    ///   [`downcast_report`](Report::downcast_report), which checks the type of
+    ///   the context.
+    /// - [`into_cloneable`](Report::into_cloneable). The opposite is
+    ///   [`try_into_mutable`](Report::try_into_mutable), which checks that there
+    ///   are no other owners. You can also use [`context`](Report::context) to
+    ///   create a new [`Mutable`] report with this one as its child.
+    /// - [`into_local`](Report::into_local). There is no opposite, but the
+    ///   [`rootcause-preformat`] crate can create a [`SendSync`] report where the
+    ///   values are formatted as strings.
+    ///
+    /// [`rootcause-internals`]: rootcause_internals
+    /// [`rootcause-preformat`]: https://docs.rs/rootcause-preformat
     ///
     /// # Formatting
     ///

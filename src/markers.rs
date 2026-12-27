@@ -6,7 +6,7 @@
 //!
 //! A report can be converted to other parameters, for example with
 //! [`Report::into_dynamic`](crate::Report::into_dynamic). See
-//! [`Report`](crate::Report#type-parameters) for a list of the conversions.
+//! [`Report`](crate::Report#conversions) for a list of the conversions.
 //!
 //! # Context
 //!
@@ -22,12 +22,18 @@
 //!
 //! # Ownership
 //!
-//! The second parameter decides whether a report can be modified or cloned:
+//! The second parameter decides whether a report can be modified or cloned. Start
+//! with the default, and use
+//! [`Report::into_cloneable`](crate::Report::into_cloneable) when you need the same
+//! report in several places.
 //!
 //! | Marker                | Can be modified | Can be cloned |
 //! | --------------------- | --------------- | ------------- |
 //! | [`Mutable`] (default) | ✅              | ❌            |
 //! | [`Cloneable`]         | ❌              | ✅            |
+//!
+//! The children of a report are always [`Cloneable`], so only the root of a
+//! [`Mutable`] report can be modified.
 //!
 //! Cloning a [`Cloneable`] report only increments a reference count. Adding a new
 //! context with [`Report::context`](crate::Report::context) is possible for both,
