@@ -79,9 +79,11 @@ fn handle_typed_error(user_id: u32) -> Result<String, Report<AppError1>> {
 // Pattern 2: Early Report creation
 // ============================================================================
 
+// `context_transform` does not show the `source()` of the new error, so we
+// include it in the message.
 #[derive(Error, Debug, Display, From)]
 enum AppError2 {
-    #[display("Database error")]
+    #[display("Database error: {_0}")]
     Database(DatabaseError),
 }
 
@@ -186,7 +188,7 @@ fn main() {
         eprintln!("{report}\n");
     }
 
-    println!("Multiple locations captured using context_transform_nested:");
+    println!("Multiple locations captured by cloning the context:");
     if let Err(report) = process_early_report_multiple_locations(123) {
         eprintln!("{report}\n");
     }
