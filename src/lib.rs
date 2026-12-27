@@ -21,15 +21,14 @@
 // Make docs.rs generate better docs
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-//! Error reports with typed contexts, attachments and multiple causes.
+//! Structured error reports that show what failed, why, and where.
 //!
 //! <img src="https://github.com/rootcause-rs/rootcause/raw/main/rootcause.png" width="192">
 //!
-//! A [`Report`] contains an error, details about it, and the errors that caused
-//! it. You can use it like [`anyhow::Error`], as one error type for a whole
-//! application, or like [`error_stack::Report`], where the type of the error is
-//! part of the function signature. A [`Report`] has the size of a pointer, so
-//! `Result<T, Report>` stays small.
+//! An error such as "No such file or directory" does not say which file is missing,
+//! or what the program needed it for. With rootcause, you add this information as
+//! the error is returned through your code. The result is a [`Report`], which you
+//! can print, or inspect in code that handles the error.
 //!
 //! ```
 //! use std::fs;
@@ -64,55 +63,50 @@
 //!  ╰ path: users.txt
 //! ```
 //!
+//! The error at the bottom caused the one above it. [`context`] added the error at
+//! the top, and [`attach`] added the path. The source locations are added
+//! automatically, and show where each part of the report was created. Both methods
+//! are optional: `?` is enough to convert an error to a report.
+//!
 //! # Structure of a report
 //!
-//! A report is a tree. Calling [`context`] creates a new root, and the original
-//! report becomes its child. Each node has:
+//! A report is a tree, and each node describes one error. A node has:
 //!
-//! - A context, which is an error or a message. It can be any type that is
-//!   `'static`, and does not have to implement [`Error`](core::error::Error).
-//! - Attachments, which are details about the error. By default, one of them is
-//!   the source location where the node was created.
-//! - Children, which are the reports that caused the error. There is more than
-//!   one if several operations failed, such as the attempts of a retry loop.
+//! - A context, which describes what went wrong. In the example, the contexts are
+//!   the message "Failed to read the user list" and the original I/O error.
+//! - Attachments, which are additional details. In the example, these are the path
+//!   and the source locations.
+//! - Children, which are the errors that caused this one. There can be more than
+//!   one, for example if every attempt to download a file failed.
 //!
-//! Contexts and attachments keep their types, so you can find a specific error in
-//! a report and read its fields.
+//! # Handling errors
 //!
-//! # Common tasks
+//! Contexts and attachments keep their original types. This means that you can
+//! search the contexts for a specific type of error, and use its methods and fields:
 //!
-//! - Create a report: use the [`report!`] and [`bail!`] macros. The `?` operator
-//!   also converts any type that implements [`Error`](core::error::Error).
-//! - Add information to an error: use [`context`] and [`attach`] on a `Result`. For
-//!   an `Option`, import [`OptionExt`], which is not in the prelude. It adds the
-//!   `context` methods.
-//! - Return all errors instead of only the first: use [`collect_reports`] on an
-//!   iterator, or add the reports to a [`ReportCollection`].
-//! - Handle a specific error: use [`Report::downcast_current_context`] for the
-//!   root, or [`Report::iter_downcast_context`] for the whole tree. Both require a
-//!   `Report<Dynamic>`, so use [`Report::into_dynamic`] first if the report has
-//!   another context type.
-//! - Return a report from `main`: use [`MainReport`]. A [`Report`] would be
-//!   printed with its `Debug` output.
-//! - Convert to and from the errors of other libraries: see [`compat`].
-//! - Change how one context or attachment is formatted: use a
-//!   [handler](crate::handlers).
-//! - Change how all reports are formatted, or add an attachment to all of them:
-//!   install [hooks].
+//! ```
+//! use std::io;
 //!
-//! The [examples directory] has a complete program for most of these. Start with
-//! [`basic.rs`].
+//! use rootcause::prelude::*;
 //!
-//! # Report type parameters
+//! fn is_file_missing(report: &Report) -> bool {
+//!     report
+//!         .iter_downcast_context::<io::Error>()
+//!         .any(|error| error.kind() == io::ErrorKind::NotFound)
+//! }
+//! # let error = io::Error::from(io::ErrorKind::NotFound);
+//! # let report: Report = report!(error).context("Failed to read the user list").into_dynamic();
+//! # assert!(is_file_missing(&report));
+//! ```
 //!
-//! [`Report`] has three type parameters, and the defaults work for most code. The
-//! first one is the type of the context at the root. It defaults to [`Dynamic`],
-//! which means that the context can be of any type. Specify it if the caller needs
-//! to handle the error:
+//! Return a plain [`Report`] if callers only need to print the error or pass it on.
+//! If you expect them to handle it, make its type a part of the function signature.
+//! They can then access it without searching:
 //!
 //! ```
 //! use rootcause::prelude::*;
 //!
+//! // Implements `Error` with the `thiserror` crate
 //! #[derive(Debug, thiserror::Error)]
 //! enum LoginError {
 //!     #[error("Wrong password")]
@@ -122,22 +116,48 @@
 //! }
 //!
 //! fn log_in(password: &str) -> Result<(), Report<LoginError>> {
-//!     if password != "hunter2" {
-//!         bail!(LoginError::WrongPassword);
-//!     }
-//!     Ok(())
+//! #     if password == "hunter2" {
+//! #         return Ok(());
+//! #     }
+//!     // ...
+//!     Err(report!(LoginError::WrongPassword))
 //! }
 //!
 //! let report: Report<LoginError> = log_in("123456").unwrap_err();
-//! let ask_again: bool = match report.current_context() {
-//!     LoginError::WrongPassword => true,
-//!     LoginError::Locked => false,
-//! };
-//! assert!(ask_again);
+//! match report.current_context() {
+//!     LoginError::WrongPassword => println!("Try again"),
+//!     LoginError::Locked => println!("Contact support"),
+//! }
+//! # assert!(matches!(report.current_context(), LoginError::WrongPassword));
 //! ```
 //!
-//! The other two decide whether the report can be modified or cloned, and whether
-//! it can be sent to other threads. See [`markers`] for all of the options.
+//! # Where to find things
+//!
+//! - Creating reports from messages and other values: [`report!`] and [`bail!`].
+//! - Adding information to a `Result`: [`ResultExt`]. For an `Option`, import
+//!   [`OptionExt`], which is not in the prelude.
+//! - Returning all errors instead of only the first: [`IteratorExt`] and
+//!   [`ReportCollection`].
+//! - Inspecting and modifying reports: [`Report`].
+//! - Returning a report from `main`: [`MainReport`], which prints it as in the
+//!   first example.
+//! - Changing how one value is formatted: [`handlers`].
+//! - Changing how all reports are formatted, or adding an attachment to all of
+//!   them: [`hooks`].
+//! - Converting to and from the errors of other libraries: [`compat`].
+//!
+//! The [examples directory] has complete programs. Start with [`basic.rs`].
+//!
+//! # Report type parameters
+//!
+//! [`Report`] has three type parameters, and the defaults work for most code:
+//!
+//! - The type of the context at the top of the tree (the root), as in
+//!   `Report<LoginError>`. By default, the type is not known at compile time.
+//! - Whether the report can be modified or cloned.
+//! - Whether the report can be sent to other threads.
+//!
+//! See [`markers`] for all of the options.
 //!
 //! # Features
 //!
@@ -151,7 +171,8 @@
 //! # Companion crates
 //!
 //! - [`rootcause-backtrace`] has a hook that adds a backtrace to each report.
-//! - [`rootcause-tracing`] has a hook that adds the current [`tracing`] spans.
+//! - [`rootcause-tracing`] has a hook and a [`tracing`] layer, which add the current
+//!   spans to each report.
 //! - [`rootcause-preformat`] converts any report to one that can be modified and
 //!   sent to other threads, by formatting its contexts and attachments as strings.
 //!
@@ -159,20 +180,18 @@
 //!
 //! This library is inspired by [`anyhow`], [`thiserror`] and [`error-stack`].
 //!
-//! [`Dynamic`]: crate::markers::Dynamic
 //! [`context`]: crate::prelude::ResultExt::context
 //! [`attach`]: crate::prelude::ResultExt::attach
+//! [`ResultExt`]: crate::prelude::ResultExt
+//! [`IteratorExt`]: crate::prelude::IteratorExt
 //! [`OptionExt`]: crate::option_ext::OptionExt
-//! [`collect_reports`]: crate::prelude::IteratorExt::collect_reports
 //! [`ReportCollection`]: crate::report_collection::ReportCollection
 //! [`MainReport`]: crate::compat::MainReport
 //! [examples directory]: https://github.com/rootcause-rs/rootcause/tree/main/examples
 //! [`basic.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/basic.rs
-//! [`anyhow`]: https://docs.rs/anyhow/1
-//! [`anyhow::Error`]: https://docs.rs/anyhow/1/anyhow/struct.Error.html
-//! [`error-stack`]: https://docs.rs/error-stack/0.8
-//! [`error_stack::Report`]: https://docs.rs/error-stack/0.8/error_stack/struct.Report.html
-//! [`eyre`]: https://docs.rs/eyre/0.6
+//! [`anyhow`]: https://docs.rs/anyhow
+//! [`error-stack`]: https://docs.rs/error-stack
+//! [`eyre`]: https://docs.rs/eyre
 //! [`thiserror`]: https://docs.rs/thiserror
 //! [`tracing`]: https://docs.rs/tracing
 //! [`rootcause-backtrace`]: https://docs.rs/rootcause-backtrace

@@ -85,8 +85,10 @@ mod limit_field_access {
     ///   [`SendSync`] reports can be sent to other threads. All of their
     ///   contexts and attachments must be `Send + Sync`.
     ///
-    /// These can be converted without allocating or copying the report.
-    /// [`From`] is also implemented for these conversions and their
+    /// A report has the size of a pointer, so `Result<T, Report>` stays small.
+    ///
+    /// The type parameters can be converted without allocating or copying the
+    /// report. [`From`] is also implemented for these conversions and their
     /// combinations, so `?` and `.into()` work as well:
     ///
     /// - [`into_dynamic`](Report::into_dynamic), which is reversed by
