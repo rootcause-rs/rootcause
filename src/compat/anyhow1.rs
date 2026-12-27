@@ -189,7 +189,8 @@ impl ContextHandler<anyhow::Error> for AnyhowHandler {
     ) -> ContextFormattingStyle {
         ContextFormattingStyle {
             function: formatting_function,
-            follow_source: false,
+            // The `Debug` output already contains the sources
+            follow_source: formatting_function == FormattingFunction::Display,
             follow_source_depth: None,
         }
     }

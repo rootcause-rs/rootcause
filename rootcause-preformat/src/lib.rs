@@ -430,6 +430,29 @@ mod tests {
     }
 
     #[test]
+    fn test_preformat_keeps_source_chain() {
+        #[derive(Debug)]
+        struct Outer(core::fmt::Error);
+        impl core::fmt::Display for Outer {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                write!(f, "outer")
+            }
+        }
+        impl core::error::Error for Outer {
+            fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+
+        let report = report!(Outer(core::fmt::Error)).attach("attachment");
+        let display = format!("{report}");
+        assert!(display.contains("Caused by:"));
+        assert_eq!(format!("{}", report.preformat()), display);
+        assert_eq!(format!("{:?}", report.preformat()), format!("{report:?}"));
+        assert_eq!(format!("{}", report.preformat().preformat()), display);
+    }
+
+    #[test]
     fn test_preformat_root_extracts_typed_context() {
         let report: Report<DemoError> = report!(DemoError(7)).attach("ctx-detail");
         let display_before = format!("{report}");

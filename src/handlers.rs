@@ -108,6 +108,10 @@ pub use rootcause_internals::handlers::{
 /// the default handler for any type that implements the
 /// [`Error`](core::error::Error) trait.
 ///
+/// The chain of sources is shown as part of the report. To change this, use a
+/// custom [`ContextHandler`] or a
+/// [`ContextFormatterHook`](crate::hooks::context_formatter::ContextFormatterHook).
+///
 /// # When to Use
 ///
 /// This handler is automatically selected by the [`report!`](crate::report!)
@@ -144,6 +148,17 @@ where
 
     fn debug(context: &C, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         core::fmt::Debug::fmt(context, f)
+    }
+
+    fn preferred_formatting_style(
+        _value: &C,
+        report_formatting_function: FormattingFunction,
+    ) -> ContextFormattingStyle {
+        ContextFormattingStyle {
+            function: report_formatting_function,
+            follow_source: true,
+            follow_source_depth: None,
+        }
     }
 }
 

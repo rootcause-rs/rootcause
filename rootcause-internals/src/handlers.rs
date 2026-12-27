@@ -192,7 +192,6 @@ pub trait ContextHandler<C>: 'static {
     /// # Default Behavior
     ///
     /// The default implementation uses the formatting of the report as a whole.
-    /// This is the behavior of all built-in handlers.
     ///
     /// # Examples
     ///
@@ -416,14 +415,16 @@ pub trait AttachmentHandler<A>: 'static {
 ///   [`Debug`](core::fmt::Debug) formatting
 /// - `follow_source`: Whether to follow the
 ///   [`Error::source`](core::error::Error::source)-chain when
-///   [`ContextHandler::source`] returns `Some`.
+///   [`ContextHandler::source`] returns `Some`. The default report formatter
+///   skips sources whose message is already included in the message above.
 /// - `follow_source_depth`: How deep to follow the chain, `None` means no
 ///   limit.
 ///
 /// # Default
 ///
 /// The default is to use [`FormattingFunction::Display`] and not to chase
-/// sources at all.
+/// sources at all. The handler used for types implementing
+/// [`Error`](core::error::Error) overrides this and does chase sources.
 ///
 /// # Examples
 ///
