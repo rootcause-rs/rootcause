@@ -79,6 +79,7 @@
 //!
 //! # Environment Variables
 //!
+//! - `RUST_BACKTRACE=0` - Turns off [`BacktraceCollector::new_from_env`]
 //! - `RUST_BACKTRACE=full` - Disables filtering and shows full paths
 //! - `ROOTCAUSE_BACKTRACE` - Comma-separated options:
 //!   - `leafs` - Only capture backtraces for leaf errors (errors without
@@ -504,6 +505,12 @@ impl<const SHOW_FULL_PATH: bool> AttachmentHandler<Backtrace> for BacktraceHandl
 #[derive(Copy, Clone)]
 #[non_exhaustive]
 pub struct BacktraceCollector {
+    /// Whether to capture backtraces.
+    ///
+    /// [`BacktraceCollector::new_from_env`] sets this to `false` if
+    /// `RUST_BACKTRACE=0` is set.
+    pub enabled: bool,
+
     /// Configuration for filtering and formatting backtrace frames.
     pub filter: BacktraceFilter,
 
@@ -584,6 +591,7 @@ impl Default for BacktraceFilter {
 
 #[derive(Debug)]
 struct RootcauseEnvOptions {
+    rust_backtrace_disabled: bool,
     rust_backtrace_full: bool,
     backtrace_leafs_only: bool,
     show_full_path: bool,
@@ -594,8 +602,9 @@ impl RootcauseEnvOptions {
         static ROOTCAUSE_FLAGS: OnceLock<RootcauseEnvOptions> = OnceLock::new();
 
         ROOTCAUSE_FLAGS.get_or_init(|| {
-            let rust_backtrace_full =
-                std::env::var_os("RUST_BACKTRACE").is_some_and(|var| var == "full");
+            let rust_backtrace = std::env::var_os("RUST_BACKTRACE");
+            let rust_backtrace_disabled = rust_backtrace.as_ref().is_some_and(|var| var == "0");
+            let rust_backtrace_full = rust_backtrace.is_some_and(|var| var == "full");
             let mut show_full_path = rust_backtrace_full;
             let mut backtrace_leafs_only = false;
             if let Some(var) = std::env::var_os("ROOTCAUSE_BACKTRACE") {
@@ -608,6 +617,7 @@ impl RootcauseEnvOptions {
                 }
             }
             RootcauseEnvOptions {
+                rust_backtrace_disabled,
                 rust_backtrace_full,
                 backtrace_leafs_only,
                 show_full_path,
@@ -620,11 +630,11 @@ impl BacktraceCollector {
     /// Creates a new [`BacktraceCollector`] with default settings.
     ///
     /// Configuration is controlled by environment variables. By default,
-    /// filtering is applied and backtraces are only captured for reports
-    /// without children.
+    /// filtering is applied and backtraces are captured for all reports.
     ///
     /// # Environment Variables
     ///
+    /// - `RUST_BACKTRACE=0` - Does not capture any backtraces
     /// - `RUST_BACKTRACE=full` - Disables all filtering and shows all frames
     /// - `ROOTCAUSE_BACKTRACE` - Comma-separated options:
     ///   - `leafs` - Only capture backtraces for leaf errors (errors without
@@ -651,6 +661,7 @@ impl BacktraceCollector {
         let capture_backtrace_for_reports_with_children = !env_options.backtrace_leafs_only;
 
         Self {
+            enabled: !env_options.rust_backtrace_disabled,
             filter: if env_options.rust_backtrace_full {
                 BacktraceFilter {
                     skipped_initial_crates: &[],
@@ -672,8 +683,8 @@ impl BacktraceCollector {
 
 impl ReportCreationHook for BacktraceCollector {
     fn on_local_creation(&self, mut report: ReportMut<'_, Dynamic, markers::Local>) {
-        let do_capture =
-            self.capture_backtrace_for_reports_with_children || report.children().is_empty();
+        let do_capture = self.enabled
+            && (self.capture_backtrace_for_reports_with_children || report.children().is_empty());
         if do_capture && let Some(backtrace) = Backtrace::capture(&self.filter) {
             let attachment = if self.filter.show_full_path {
                 ReportAttachment::new_custom::<BacktraceHandler<true>>(backtrace)
@@ -685,8 +696,8 @@ impl ReportCreationHook for BacktraceCollector {
     }
 
     fn on_sendsync_creation(&self, mut report: ReportMut<'_, Dynamic, markers::SendSync>) {
-        let do_capture =
-            self.capture_backtrace_for_reports_with_children || report.children().is_empty();
+        let do_capture = self.enabled
+            && (self.capture_backtrace_for_reports_with_children || report.children().is_empty());
         if do_capture && let Some(backtrace) = Backtrace::capture(&self.filter) {
             let attachment = if self.filter.show_full_path {
                 ReportAttachment::new_custom::<BacktraceHandler<true>>(backtrace)
