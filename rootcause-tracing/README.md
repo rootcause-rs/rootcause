@@ -64,6 +64,8 @@ This prints:
 
 If your program already builds a subscriber from layers, add `.with(RootcauseLayer)` to it. If it uses `tracing_subscriber::fmt::init()`, see the [documentation](https://docs.rs/rootcause-tracing) for a replacement that still reads `RUST_LOG`.
 
+Reports do not contain spans that the subscriber disables. By default, `tracing_subscriber::fmt()` disables spans below the level `INFO`.
+
 The layer records the values of the spans, so it is always needed. The hook is optional: you can use `attach_span` for single reports instead.
 
 See [`tracing_spans.rs`](examples/tracing_spans.rs) for a longer example.

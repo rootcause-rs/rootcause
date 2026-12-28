@@ -16,8 +16,8 @@
 //!
 //! This is useful to:
 //!
-//! - Send a [`Local`] report to another thread. A preformatted report is always
-//!   `Send + Sync`.
+//! - Send a [`Local`] report to another thread. The report that `preformat`
+//!   returns is always `Send + Sync`.
 //! - Modify a [`Cloneable`] report. A preformatted report is a new report, so
 //!   it is always [`Mutable`].
 //! - Keep the text of the values as it is now. For example, the spans of
@@ -215,7 +215,7 @@ pub trait ContextTransformNestedExt<C, T>: Sized {
     /// - [`context_transform`](rootcause::Report::context_transform) replaces
     ///   the current context, and does not add a source location.
     ///
-    /// See [`context_methods.rs`] for a comparison.
+    /// See [`context_methods.rs`] for a comparison of these two.
     ///
     /// [`context_methods.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/context_methods.rs
     ///
