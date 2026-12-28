@@ -113,8 +113,17 @@
 //! name. Only the paths of the standard library and of dependencies from a
 //! registry such as crates.io are shortened, and not if full paths are enabled.
 //! The paths of your own code, and of git and path dependencies, are shown in
-//! full. To replace the private parts of all paths, set this variable when you
-//! build, in the root directory of your project:
+//! full.
+//!
+//! With Rust 1.101 or later, Cargo can replace the private parts of all paths:
+//!
+//! ```toml
+//! [profile.release]
+//! trim-paths = "object"
+//! ```
+//!
+//! With older versions, set this variable when you build, in the root directory
+//! of your project:
 //!
 //! ```sh
 //! export RUSTFLAGS="--remap-path-prefix=$HOME=/home/user --remap-path-prefix=$PWD=/build"
@@ -576,11 +585,9 @@ impl ReportCreationHook for BacktraceCollector {
     }
 }
 
-const fn get_rootcause_backtrace_matcher(
-    location: &'static Location<'static>,
-) -> Option<(&'static str, usize)> {
-    let file = location.file();
-
+/// Takes the path of a `src/lib.rs`. Returns the path of its `src` directory, and
+/// the byte offset of the crate directory in that path.
+const fn get_rootcause_backtrace_matcher(file: &'static str) -> Option<(&'static str, usize)> {
     let Some(prefix_len) = file.len().checked_sub("/src/lib.rs".len()) else {
         return None;
     };
@@ -600,22 +607,24 @@ const fn get_rootcause_backtrace_matcher(
 
     let (matcher_prefix, _) = file.split_at(prefix_len + 4);
 
-    let mut splitter_prefix = prefix;
-    while !splitter_prefix.is_empty() {
-        let (new_prefix, last_char) = splitter_prefix.split_at(splitter_prefix.len() - 1);
-        splitter_prefix = new_prefix;
-        if last_char.as_bytes()[0] == sep {
+    // Windows paths can contain both separators, for example if the start of the
+    // path was remapped.
+    let mut crate_start = prefix.len();
+    while crate_start > 0 {
+        let previous = prefix.as_bytes()[crate_start - 1];
+        if previous == b'/' || previous == sep {
             break;
         }
+        crate_start -= 1;
     }
 
-    Some((matcher_prefix, splitter_prefix.len()))
+    Some((matcher_prefix, crate_start))
 }
 
 const ROOTCAUSE_BACKTRACE_MATCHER: Option<(&str, usize)> =
-    get_rootcause_backtrace_matcher(Location::caller());
+    get_rootcause_backtrace_matcher(Location::caller().file());
 const ROOTCAUSE_MATCHER: Option<(&str, usize)> =
-    get_rootcause_backtrace_matcher(rootcause::__private::ROOTCAUSE_LOCATION);
+    get_rootcause_backtrace_matcher(rootcause::__private::ROOTCAUSE_LOCATION.file());
 
 impl Backtrace {
     /// Captures a backtrace of the current thread.
@@ -816,8 +825,17 @@ fn match_std_library_path(path: &str) -> Option<(&'static str, usize)> {
 ///
 /// Recognised paths:
 /// - `/.cargo/registry/src/{index}-{16-hex-char hash}/{crate}-{version}/src/…`
+/// - `^/cargo/registry/{registry id}/{crate}-{version}/src/…`, which is what
+///   Cargo's `trim-paths` replaces the first one with. The registry id is opaque.
+///   Cargo does not guarantee this format, so it may change.
 fn match_cargo_registry_path(path: &str) -> Option<(&str, usize)> {
-    let (before_registry, after_registry) = path.split_once("/registry/src/")?;
+    if let Some(after_registry) = path.strip_prefix("/cargo/registry/") {
+        let (_, crate_path) = after_registry.split_once('/')?;
+        let crate_name = match_crate_directory(crate_path)?;
+        return Some((crate_name, path.len() - crate_path.len()));
+    }
+
+    let (_, after_registry) = path.split_once("/registry/src/")?;
 
     // Consume the "{index}-{16-hex-char}" directory component.
     let (index_hash, after_index) = after_registry.split_once('/')?;
@@ -826,8 +844,13 @@ fn match_cargo_registry_path(path: &str) -> Option<(&str, usize)> {
         return None;
     }
 
-    // after_index is "{crate}-{version}/src/…"; split on "/src/" to isolate "{crate}-{version}".
-    let (crate_version, _) = after_index.split_once("/src/")?;
+    let crate_name = match_crate_directory(after_index)?;
+    Some((crate_name, path.len() - after_index.len()))
+}
+
+/// Returns the crate name of a path of the form `{crate}-{version}/src/…`.
+fn match_crate_directory(path: &str) -> Option<&str> {
+    let (crate_version, _) = path.split_once("/src/")?;
 
     // create names + version numbers can be really silly. However crate names can't contain dots
     // So find the first dot and split (crate-name-0.1.0-alpha into crate-name-0)
@@ -835,8 +858,7 @@ fn match_cargo_registry_path(path: &str) -> Option<(&str, usize)> {
     let (crate_name, _) = crate_version.split_once('.')?;
     let (crate_name, _) = crate_name.rsplit_once('-')?;
 
-    let crate_start_abs = before_registry.len() + "/registry/src/".len() + index_hash.len() + 1;
-    Some((crate_name, crate_start_abs))
+    Some(crate_name)
 }
 
 /// Whether `\` separates directories in the paths of this program.
@@ -899,14 +921,13 @@ impl FramePath {
                     suffix: suffix.to_string(),
                 }),
             }
-        } else if let Some((rootcause_matcher_prefix, rootcause_splitter_prefix_len)) =
-            ROOTCAUSE_MATCHER
+        } else if let Some((rootcause_matcher_prefix, rootcause_crate_start)) = ROOTCAUSE_MATCHER
             && path_str.starts_with(rootcause_matcher_prefix)
         {
             let raw_path = path.to_str_lossy().into_owned();
             let (prefix, suffix) = (
-                &path_str[..rootcause_splitter_prefix_len],
-                &path_str[rootcause_splitter_prefix_len + 1..],
+                &path_str[..rootcause_crate_start.saturating_sub(1)],
+                &path_str[rootcause_crate_start..],
             );
             Self {
                 raw_path,
@@ -917,14 +938,14 @@ impl FramePath {
                 }),
                 crate_name: Some(Cow::Borrowed("rootcause")),
             }
-        } else if let Some((rootcause_matcher_prefix, rootcause_splitter_prefix_len)) =
+        } else if let Some((rootcause_matcher_prefix, rootcause_crate_start)) =
             ROOTCAUSE_BACKTRACE_MATCHER
             && path_str.starts_with(rootcause_matcher_prefix)
         {
             let raw_path = path.to_str_lossy().into_owned();
             let (prefix, suffix) = (
-                &path_str[..rootcause_splitter_prefix_len],
-                &path_str[rootcause_splitter_prefix_len + 1..],
+                &path_str[..rootcause_crate_start.saturating_sub(1)],
+                &path_str[rootcause_crate_start..],
             );
             Self {
                 raw_path,
@@ -1138,6 +1159,38 @@ mod tests {
         assert!(match_std_library_path(path).is_none());
     }
 
+    // ── get_rootcause_backtrace_matcher ───────────────────────────────────────
+
+    #[test]
+    fn rootcause_matcher() {
+        for (file, matcher, crate_dir) in [
+            (
+                "/cargo/deps/rootcause-1.0.0/src/lib.rs",
+                "/cargo/deps/rootcause-1.0.0/src",
+                "rootcause-1.0.0/src",
+            ),
+            (
+                "rootcause-backtrace/src/lib.rs",
+                "rootcause-backtrace/src",
+                "rootcause-backtrace/src",
+            ),
+            (
+                r"C:\code\rootcause\src\lib.rs",
+                r"C:\code\rootcause\src",
+                r"rootcause\src",
+            ),
+            (
+                r"/cargo/deps/rootcause-1.0.0\src\lib.rs",
+                r"/cargo/deps/rootcause-1.0.0\src",
+                r"rootcause-1.0.0\src",
+            ),
+        ] {
+            let (prefix, crate_start) = get_rootcause_backtrace_matcher(file).unwrap();
+            assert_eq!(prefix, matcher);
+            assert_eq!(&prefix[crate_start..], crate_dir);
+        }
+    }
+
     // ── match_cargo_registry_path ─────────────────────────────────────────────
 
     #[test]
@@ -1162,6 +1215,20 @@ mod tests {
         let (name, pos) = match_cargo_registry_path(path).expect("should match");
         assert_eq!(name, "cratename");
         assert_eq!(&path[pos..], "cratename-1.0.0-2beta/src/lib.rs");
+    }
+
+    #[test]
+    fn cargo_path_trimmed() {
+        let path = "/cargo/registry/25cdd57fae9f0462/tokio-util-0.7.13/src/lib.rs";
+        let (name, pos) = match_cargo_registry_path(path).unwrap();
+        assert_eq!(name, "tokio-util");
+        assert_eq!(&path[pos..], "tokio-util-0.7.13/src/lib.rs");
+    }
+
+    #[test]
+    fn cargo_path_trimmed_only_at_the_start() {
+        let path = "/home/user/cargo/registry/25cdd57fae9f0462/a-1.0.0/src/lib.rs";
+        assert!(match_cargo_registry_path(path).is_none());
     }
 
     #[test]
