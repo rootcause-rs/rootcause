@@ -34,7 +34,9 @@ fn rust_backtrace_0_disables_the_collector() {
     // The setting can be overridden
     collector.enabled = true;
     let previous = Hooks::new().report_creation_hook(collector).replace();
-    assert!(previous.is_some());
+    // Free the previous hooks, because Miri reports a leak otherwise.
+    // SAFETY: There is only one test, and it is not creating or formatting a report
+    unsafe { previous.expect("hooks were installed above").reclaim() };
     let report: Report = report!("with backtrace");
     assert!(has_backtrace(&report));
 }
