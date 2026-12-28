@@ -4,7 +4,6 @@
   - `rootcause-backtrace/Cargo.toml`
   - `rootcause-tracing/Cargo.toml`
   - `rootcause-preformat/Cargo.toml`
-  - `README.md`
   - `rootcause-backtrace/README.md`
   - `rootcause-tracing/README.md`
   - `rootcause-preformat/README.md`

@@ -26,7 +26,7 @@
 //! <img src="https://github.com/rootcause-rs/rootcause/raw/main/rootcause.png" width="192">
 //!
 //! rootcause provides the [`Report`] type, which you use as the error type of your
-//! functions: `Result<T, Report>`. The `?` operator converts other errors to
+//! functions: `Result<T, Report>`. The `?` operator converts most other errors to
 //! reports. As a report is returned through your code, you can add to it:
 //!
 //! - Context, which describes what went wrong at a higher level, such as "Failed to
@@ -476,3 +476,8 @@ pub mod __private {
         }
     }
 }
+
+/// Compiles and runs the examples in the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
