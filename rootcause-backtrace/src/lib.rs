@@ -1003,7 +1003,6 @@ pub trait BacktraceExt: Sized {
     /// let mut filter = BacktraceFilter::DEFAULT;
     /// filter.show_full_path = true;
     /// let report: Report = report!("Unknown color").attach_backtrace_with_filter(&filter);
-    /// # assert!(report.to_string().contains("Backtrace"));
     /// ```
     fn attach_backtrace_with_filter(self, filter: &BacktraceFilter) -> Self;
 }

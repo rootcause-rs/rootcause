@@ -1,11 +1,11 @@
 [package]
 name = "rootcause"
-version = "0.14.0"
+version = "1.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 categories = ["rust-patterns", "no-std"]
 keywords = ["error", "error-handling", "ergonomic", "library", "no_std"]
-description = "A flexible, ergonomic, and inspectable error reporting library for Rust"
+description = "An error reporting library with structured, inspectable error reports"
 repository = "https://github.com/rootcause-rs/rootcause"
 documentation = "https://docs.rs/rootcause"
 rust-version = "1.89"
@@ -38,7 +38,7 @@ error-stack08 = { package = "error-stack", version = "0.8.0", default-features =
 eyre = { version = "0.6.12", default-features = false, optional = true }
 
 # Internal dependencies
-rootcause-internals = { path = "rootcause-internals", version = "=0.14.0" }
+rootcause-internals = { path = "rootcause-internals", version = "=1.0.0" }
 
 [dev-dependencies]
 derive_more = { version = "2.1.1", default-features = false, features = [

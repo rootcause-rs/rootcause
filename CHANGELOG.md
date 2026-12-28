@@ -7,18 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-28
+
+This is the first stable release. The [README](https://github.com/rootcause-rs/rootcause#stability) describes what is covered by the stability guarantee.
+
+### Upgrading from 0.13
+
+Upgrade all `rootcause-*` crates at the same time.
+
+**Check your formatting hooks first.** Reports now show the sources of errors by default. If you have a `ContextFormatterHook` that hides details of an error, such as a secret, the sources of that error are now shown below your message. There is no compile error. To hide them, also implement `preferred_context_formatting_style`:
+
+```rust
+fn preferred_context_formatting_style(
+    &self,
+    _report: ReportRef<'_, MyError, Uncloneable, Local>,
+    function: FormattingFunction,
+) -> ContextFormattingStyle {
+    ContextFormattingStyle::new(function)
+}
+```
+
+These changes can cause compile errors:
+
+| 0.13 | 1.0 |
+|---|---|
+| `&*report` as a `&dyn Error`, `report.source()` | `report.as_dyn_error()`, `report.as_dyn_error().source()` |
+| `Report::new(error)?` in a function that returns `Box<dyn Error>` | `report!(error)` or `Report::new_sendsync(error)` |
+| `impl From<MyError> for MainReport`, if `MyError` implements `Error` | Remove the impl, `?` works without it |
+| `ContextFormattingStyle { .. }`, `AttachmentFormattingStyle { .. }` | `new(function)` and the `with_*` methods |
+| `DefaultReportFormatter { .. }`, `BacktraceFilter { .. }` | Copy a constant such as `DefaultReportFormatter::ASCII` or `BacktraceFilter::DEFAULT`, and assign the fields |
+| `BacktraceCollector { .. }` | `BacktraceCollector::new_from_env()`, and assign the fields. Set `enabled` to `true` if `RUST_BACKTRACE=0` should have no effect |
+| `SpanCollector { .. }` | `SpanCollector::new()`, and assign the fields |
+| `ReportAttachment::downcast_unchecked` | `ReportAttachment::downcast_attachment_unchecked` |
+| `compat-error-stack05`, `compat-error-stack06`, `compat-error-stack07` | `compat-error-stack08`. Your own `error-stack` dependency also has to be 0.8 |
+| `source: Report` in an error type that uses `derive_more` or `snafu` | `source: Box<dyn Error + Send + Sync>`, and convert the report with `.into()` |
+
+If one of your dependencies still uses 0.13, its `Report` is a different type. Convert it through a boxed error. The old report is then shown as text, and its contexts and attachments are no longer accessible:
+
+```rust
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+dependency::load().map_err(BoxError::from).into_rootcause()?;
+```
+
+Hooks and the `RootcauseLayer` are also separate for each version. Hooks that are installed with 1.0 have no effect on the reports of 0.13.
+
 ### Added
 
 - `as_dyn_error()` on `Report`, `ReportRef`, and `ReportMut` for an explicit `&dyn Error` view; the `SendSync` variants return `dyn Error + Send + Sync` [#189](https://github.com/rootcause-rs/rootcause/pull/189).
 - Added a compatibility module for error-stack v0.8 (behind the `compat-error-stack08` feature flag) [#191](https://github.com/rootcause-rs/rootcause/pull/191).
-- `MainReport` now implements `From` for all errors, so `?` can be used on any error in a `main` function that returns `Result<(), MainReport>` [#198](https://github.com/rootcause-rs/rootcause/pull/198).
+- `MainReport` now implements `From` for all types that implement `Error`, so `?` can be used on them in a `main` function that returns `Result<(), MainReport>` [#198](https://github.com/rootcause-rs/rootcause/pull/198).
 - `ReportAttachmentRef::format_inner_with_parent` for formatting an attachment with parent-report context. [#163](https://github.com/rootcause-rs/rootcause/pull/163).
 - `From<Report>` for `Box<dyn Error>`, so that `?`, `bail!` and `.context()` work with the default `Report` in functions that return a `Box<dyn Error>`. Previously this only worked for `Box<dyn Error + Send + Sync>`. This can break type inference: if `Report::new(error)?` no longer compiles in such a function, use `report!(error)` or `Report::new_sendsync(error)` instead.
 - Constructors and `with_*` methods for `ContextFormattingStyle` and `AttachmentFormattingStyle`, and `AttachmentParent::new` [#146](https://github.com/rootcause-rs/rootcause/issues/146).
 
 ### Changed
 
-- Reports now show the source chain of errors by default, both for contexts implementing `Error` and for errors converted from `anyhow`, `eyre`, `error-stack` and boxed errors. Sources whose message is already included in the message above are skipped. Use a custom `ContextHandler` or `ContextFormatterHook` to change this. **If you have a `ContextFormatterHook` that hides details of an error**, also implement `preferred_context_formatting_style` and return `ContextFormattingStyle::new(..)`. Otherwise, the sources are shown below your message [#211](https://github.com/rootcause-rs/rootcause/issues/211).
+- Reports now show the sources of an error by default if the report was created from the error, with `report!`, `Report::new` or `?`, or by a conversion from `anyhow`, `eyre`, `error-stack` or a boxed error. An error that is added with `context`, `context_with` or `context_transform` is still shown without its sources: use `context_custom::<handlers::Error, _>` to show them. Sources whose message is already included in the message above are skipped. Use a custom `ContextHandler` or `ContextFormatterHook` to change this [#211](https://github.com/rootcause-rs/rootcause/issues/211).
 - The heading above a source chain is now `Caused by:` [#211](https://github.com/rootcause-rs/rootcause/issues/211).
 - `DefaultReportFormatter` now populates the `AttachmentParent` argument when invoking `AttachmentFormatterHook::display`/`debug` (previously always `None`), exposing the parent report and the attachment's pre-sort index. [#163](https://github.com/rootcause-rs/rootcause/pull/163).
 - `rootcause-backtrace`, `rootcause-tracing` and `rootcause-preformat` no longer require the exact same version of `rootcause`, but accept any semver-compatible version [#209](https://github.com/rootcause-rs/rootcause/issues/209).
@@ -52,7 +97,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- The `Deref<Target = dyn Error>` impls on `Report`, `ReportRef`, and `ReportMut` (added in 0.13.0), which broke type inference and interfered with `into_report()` and `Report::from(...)`. Use `as_dyn_error()` or the `AsRef<dyn Error>` impls instead [#189](https://github.com/rootcause-rs/rootcause/pull/189).
+- The `Deref<Target = dyn Error>` impls on `Report`, `ReportRef`, and `ReportMut` (added in 0.13.0), which broke type inference and interfered with `into_report()` and `Report::from(...)`. Use `as_dyn_error()` instead [#189](https://github.com/rootcause-rs/rootcause/pull/189).
 - The compatibility modules for error-stack v0.5, v0.6, and v0.7 (`compat-error-stack05`, `compat-error-stack06`, and `compat-error-stack07` feature flags). All error-stack versions before 0.8.0 are affected by the soundness issue [RUSTSEC-2026-0198](https://rustsec.org/advisories/RUSTSEC-2026-0198); use the new `compat-error-stack08` module instead [#191](https://github.com/rootcause-rs/rootcause/pull/191).
 
 ## [0.13.1] - 2026-12-27
@@ -69,15 +114,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `&dyn Any` accessors for contexts and attachments via `current_context_as_any(_mut)` on `Report`/`ReportRef`/`ReportMut` and `inner_as_any(_mut)` on `ReportAttachment`/`ReportAttachmentRef`/`ReportAttachmentMut` [#151](https://github.com/rootcause-rs/rootcause/issues/151).
 - Added a compatibility module for error-stack v0.7 [#169](https://github.com/rootcause-rs/rootcause/pull/169).
 - Implement `Deref<Target = dyn Error>` and `AsRef<dyn Error>` for `Report`, `ReportRef` and `ReportMut`; `Report<_, _, SendSync>` targets `dyn Error + Send + Sync`. May break type inference at some `Report::new*` call sites. [#147](https://github.com/rootcause-rs/rootcause/pull/147), [#149](https://github.com/rootcause-rs/rootcause/pull/149)
+- `Report::iter_downcast_context` for finding all contexts of a specific type [#176](https://github.com/rootcause-rs/rootcause/pull/176).
+- `MainReport`, a return type for `main` that prints a report with its `Display` format [#178](https://github.com/rootcause-rs/rootcause/pull/178).
+- `ReportRef` and `ReportMut` are now `Send + Sync` if the report is [#184](https://github.com/rootcause-rs/rootcause/pull/184).
 - Doc examples for nearly all public functions [#136](https://github.com/rootcause-rs/rootcause/pull/136).
 
 ### Changed
 
 - Moved the preformat functionality out of `rootcause` into the new `rootcause-preformat` companion crate. The `preformatted` module, the `preformat*` methods, and the `display_preformatted`/`debug_preformatted` formatter-hook methods are removed; use the `Preformat*Ext` and `ContextTransformNestedExt` traits from the new crate. `AttachmentFormatterHook::preferred_formatting_style` and `ContextFormatterHook::preferred_context_formatting_style` now take a concrete type instead of `Dynamic`. [#148](https://github.com/rootcause-rs/rootcause/pull/148)
+- `context_transform_nested` no longer accepts a `Result` with an error that is not a report. Call `into_report()` first [#148](https://github.com/rootcause-rs/rootcause/pull/148).
+- The first call to `Backtrace::capture` is faster [#175](https://github.com/rootcause-rs/rootcause/pull/175).
 
 ### Fixed
 
 - Fixed cross-compilation support in `rootcause-backtrace` by detecting the path separator from `Location::caller()` at compile time instead of from a build-script-recorded host constant [#134](https://github.com/rootcause-rs/rootcause/pull/134).
+- `rootcause-backtrace` now recognizes the paths of dependencies if `CARGO_HOME` is not called `.cargo` [#177](https://github.com/rootcause-rs/rootcause/pull/177).
 
 ## [0.12.2] - 2026-12-27
 
@@ -267,7 +318,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release
 
-[Unreleased]: https://github.com/rootcause-rs/rootcause/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/rootcause-rs/rootcause/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/rootcause-rs/rootcause/compare/v0.13.1...v1.0.0
 [0.13.1]: https://github.com/rootcause-rs/rootcause/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/rootcause-rs/rootcause/compare/v0.12.1...v0.13.0
 [0.12.2]: https://github.com/rootcause-rs/rootcause/compare/v0.12.1...v0.12.2
