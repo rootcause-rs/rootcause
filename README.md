@@ -19,7 +19,7 @@ rootcause provides the [`Report`] type, which you use as the error type of your 
 
 Both can be values of your own types, not only strings. You can print the report as a readable message, or handle the error in code, where the values still have their original types.
 
-For example, the error "No such file or directory" does not say which file is missing, or what the program needed it for. This function adds both:
+For example, the error "No such file or directory" does not say which file is missing, or what the program needed it for. `count_users` adds both, and its caller adds another context:
 
 ```rust
 use std::fs;
@@ -33,8 +33,14 @@ fn count_users(path: &str) -> Result<usize, Report> {
     Ok(users.lines().count())
 }
 
+fn print_statistics() -> Result<(), Report> {
+    let count: usize = count_users("users.txt").context("Failed to create the statistics")?;
+    println!("{count} users");
+    Ok(())
+}
+
 fn main() {
-    if let Err(report) = count_users("users.txt") {
+    if let Err(report) = print_statistics() {
         eprintln!("{report}");
     }
 }
@@ -43,6 +49,9 @@ fn main() {
 This prints:
 
 ```text
+ ● Failed to create the statistics
+ ├ src/main.rs:13
+ │
  ● Failed to read the user list
  ├ src/main.rs:8
  │
@@ -51,7 +60,7 @@ This prints:
  ╰ path: users.txt
 ```
 
-The original error is at the bottom. `context` added the step above it, and `attach_with` added the path. It is like `attach`, but only runs the closure if there is an error. By default, a report also contains the source location where each step was created.
+The original error is at the bottom. Each call to `context` added a step above it, and `attach_with` added the path. It is like `attach`, but only runs the closure if there is an error. By default, a report also contains the source location where each step was created.
 
 ## Getting started
 
@@ -78,48 +87,41 @@ To learn more:
 
 ### Report several failures at once
 
-If you try several mirrors and all of them fail, the last error is only a part of the explanation. A report can have several children, which makes it a tree instead of a chain:
+Most reports are a simple chain, as in the example above. If several operations fail, a report can also contain all of the failures. This is useful when you validate input, because the user gets all of the errors at once:
 
 ```rust
-use rootcause::{prelude::*, report_collection::ReportCollection};
+use rootcause::prelude::*;
 
-fn download(mirror: &str) -> Result<Vec<u8>, Report> {
-    // ...
-    bail!("{mirror} did not respond")
-}
-
-fn download_from_any(mirrors: &[&str]) -> Result<Vec<u8>, Report> {
-    let mut failures = ReportCollection::new();
-    for mirror in mirrors {
-        match download(mirror) {
-            Ok(file) => return Ok(file),
-            // A collection contains cloneable reports
-            Err(report) => failures.push(report.into_cloneable()),
-        }
-    }
-    // Convert from `Report<&str>` to a plain `Report`
-    Err(failures.context("All mirrors failed").into_dynamic())
+fn parse_measurements(text: &str) -> Result<Vec<f64>, Report> {
+    let measurements: Vec<f64> = text
+        .lines()
+        .map(|line| line.parse::<f64>().attach_with(|| format!("line: {line:?}")))
+        .collect_reports()
+        .context("Invalid measurements")?;
+    Ok(measurements)
 }
 
 fn main() {
-    if let Err(report) = download_from_any(&["eu.example.com", "us.example.com"]) {
+    if let Err(report) = parse_measurements("20.5\n21,0\n19.8\n\n") {
         eprintln!("{report}");
     }
 }
 ```
 
 ```text
- ● All mirrors failed
- ├ src/main.rs:18
+ ● Invalid measurements
+ ├ src/main.rs:8
  │
- ├─ ● eu.example.com did not respond
- │  ╰ src/main.rs:5
+ ├─ ● invalid float literal
+ │  ├ src/main.rs:6
+ │  ╰ line: "21,0"
  │
- ╰─ ● us.example.com did not respond
-    ╰ src/main.rs:5
+ ╰─ ● cannot parse float from empty string
+    ├ src/main.rs:6
+    ╰ line: ""
 ```
 
-See [`batch_processing.rs`](examples/batch_processing.rs) for how to collect the errors of an iterator.
+You can also add failures one at a time, for example to keep the error of each retry. See [`retry_with_collection.rs`](examples/retry_with_collection.rs) and [`batch_processing.rs`](examples/batch_processing.rs).
 
 ### Use the values in a report
 
@@ -212,6 +214,8 @@ A report can also contain values that are not `Send + Sync`, such as an `Rc`. Se
 
 [Hooks](https://docs.rs/rootcause/latest/rootcause/hooks/) apply to all reports in a program. A hook can add a request ID to every new report, hide sensitive values, or print reports with colors or in your own format. See [`report_creation_hook.rs`](examples/report_creation_hook.rs) and [`formatting_hooks.rs`](examples/formatting_hooks.rs).
 
+To change how a single value is formatted, use a handler. See [`custom_handler.rs`](examples/custom_handler.rs).
+
 ## Design goals
 
 - **Ergonomic**: The `?` operator should work with most error types, even ones not designed for this library.
@@ -236,20 +240,20 @@ These features are in separate crates, to keep the core library lightweight:
 
 ## Comparison with other libraries
 
-|                                        | anyhow             | error-stack                      | rootcause                         |
-| -------------------------------------- | ------------------ | -------------------------------- | --------------------------------- |
-| Error type in the function signature   | No                 | Required                         | Optional                          |
-| Structure of a report                  | Chain of errors    | Tree of contexts and attachments | Tree of contexts with attachments |
-| Finding the attachments of a context   | No attachments     | By walking the frames            | `node.attachments()`              |
-| Attachments, separate from the context | No                 | Yes                              | Yes                               |
-| Several errors in one report           | No                 | Yes                              | Yes                               |
-| Source location of each context        | No                 | Yes                              | Yes                               |
-| Backtraces                             | Yes                | Yes                              | With `rootcause-backtrace`        |
-| `tracing` spans                        | No                 | Yes                              | With `rootcause-tracing`          |
-| Serialization                          | With your own code | With `serde`, in a fixed format  | With your own code                |
-| Cloning                                | No                 | No                               | Yes                               |
-| Values that are not `Send + Sync`      | No                 | No                               | Yes                               |
-| Hooks                                  | No                 | Formatting                       | Creation and formatting           |
+|                                      | anyhow             | error-stack                     | rootcause                  |
+| ------------------------------------ | ------------------ | ------------------------------- | -------------------------- |
+| Error type in the function signature | No                 | Required                        | Optional                   |
+| Structure of a report                | Chain of errors    | Tree of frames                  | Tree of contexts           |
+| Attachments                          | No                 | Separate frames                 | Attached to a context      |
+| Finding the attachments of a context | No attachments     | By walking the frames           | `node.attachments()`       |
+| Several errors in one report         | No                 | Yes                             | Yes                        |
+| Source location of each context      | No                 | Yes                             | Yes                        |
+| Backtraces                           | Yes                | Yes                             | With `rootcause-backtrace` |
+| `tracing` spans                      | No                 | Yes                             | With `rootcause-tracing`   |
+| Serialization                        | With your own code | With `serde`, in a fixed format | With your own code         |
+| Cloning                              | No                 | No                              | Yes                        |
+| Values that are not `Send + Sync`    | No                 | No                              | Yes                        |
+| Hooks                                | No                 | Formatting                      | Creation and formatting    |
 
 This compares anyhow 1.0, error-stack 0.8 and rootcause 1.0.
 
@@ -261,7 +265,7 @@ You can use rootcause together with these libraries and with eyre: the `compat-a
 
 ## Stability
 
-rootcause follows semantic versioning, as described in [Cargo's SemVer guidelines](https://doc.rust-lang.org/cargo/reference/semver.html). From version 1.0, there are no breaking changes to the public API within a major version, except in the cases below. As in the standard library, an addition can in rare cases require a type annotation in your code.
+rootcause follows semantic versioning, as described in [Cargo's SemVer guidelines](https://doc.rust-lang.org/cargo/reference/semver.html). From version 1.0, you can upgrade within a major version without changing your code, except in the cases below. As in the standard library, an addition can also in rare cases require a type annotation.
 
 - **Output**: The formatted output of a report can change in any version. The same applies to the information that is collected automatically, such as source locations. To handle an error in code, look for the types that you need instead of parsing the output.
 - **Compatibility features**: Each `compat-*` feature supports one semver-compatible range of versions of another library, such as error-stack 0.8. Support for a new incompatible version is added as a new feature. We normally keep the existing features within a major version. We can remove one in a minor version if the supported versions of the other library are abandoned, yanked, or have a security issue that is not fixed.
