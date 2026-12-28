@@ -1,41 +1,4 @@
-//! Preformatted context and attachment storage types.
-//!
-//! See the [crate-level documentation](crate) for an overview of preformatting
-//! and the extension traits that produce these types.
-//!
-//! # Non-Send/Sync Example
-//!
-//! ```
-//! use core::cell::Cell;
-//!
-//! use rootcause::{
-//!     markers::{Local, SendSync},
-//!     prelude::*,
-//! };
-//! use rootcause_preformat::{PreformatReportExt, PreformattedContext};
-//!
-//! // Cell is !Send and !Sync
-//! #[derive(Debug)]
-//! struct LocalError {
-//!     counter: Cell<u32>,
-//! }
-//!
-//! impl core::fmt::Display for LocalError {
-//!     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-//!         write!(f, "Local error: {}", self.counter.get())
-//!     }
-//! }
-//!
-//! let local_report: Report<LocalError, _, Local> = report!(LocalError {
-//!     counter: Cell::new(42)
-//! });
-//!
-//! // Preformat to make it Send + Sync
-//! let send_sync_report: Report<PreformattedContext, _, SendSync> = local_report.preformat();
-//!
-//! // Now it can be sent across threads
-//! // std::thread::spawn(move || { ... send_sync_report ... });
-//! ```
+//! The context and attachment types of preformatted reports.
 
 use alloc::{boxed::Box, format, string::String};
 use core::any::TypeId;
@@ -49,53 +12,12 @@ use rootcause::{
     report_attachment::ReportAttachmentRef,
 };
 
-/// A context that has been preformatted into `String`s for both
-/// [`Display`](core::fmt::Display) and [`Debug`](core::fmt::Debug).
+/// A context that only contains the output of the original one.
 ///
-/// This type stores the formatted output of a context along with metadata about
-/// the original type and preferred formatting styles. It's created
-/// automatically by [`PreformatReportExt::preformat`] and should not typically
-/// be constructed manually.
-///
-/// # Stored Information
-///
-/// - The original type's [`TypeId`] (accessible via [`original_type_id`])
-/// - Preformatted [`Display`](core::fmt::Display) output as a `String`
-/// - Preformatted [`Debug`](core::fmt::Debug) output as a `String`
-/// - Preferred formatting styles for both [`Display`](core::fmt::Display)
-///   and [`Debug`](core::fmt::Debug)
-///
-/// # Examples
-///
-/// ```
-/// use core::any::TypeId;
-///
-/// use rootcause::prelude::*;
-/// use rootcause_preformat::{PreformatReportExt, PreformattedContext};
-///
-/// #[derive(Debug)]
-/// struct MyError;
-/// impl core::fmt::Display for MyError {
-///     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-///         write!(f, "my error")
-///     }
-/// }
-///
-/// let original: Report<MyError> = report!(MyError);
-/// let original_type_id = TypeId::of::<MyError>();
-///
-/// let preformatted: Report<PreformattedContext> = original.preformat();
-///
-/// // The preformatted context remembers its original type
-/// assert_eq!(
-///     preformatted.current_context().original_type_id(),
-///     original_type_id
-/// );
-/// ```
-///
-/// [`PreformatReportExt::preformat`]: crate::PreformatReportExt::preformat
-/// [`original_type_id`]: PreformattedContext::original_type_id
-/// [`TypeId`]: core::any::TypeId
+/// It is created by [`preformat`](crate::PreformatReportExt::preformat). It
+/// contains the output for `{}` and `{:?}`, the preferred formatting style, and
+/// the output of the [sources](core::error::Error::source).
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub struct PreformattedContext {
     original_type_id: TypeId,
     display: String,
@@ -122,43 +44,21 @@ impl PreformattedContext {
         }
     }
 
-    /// Get the [`TypeId`] of the original context type before it was
-    /// preformatted.
-    ///
-    /// This can be useful for debugging or for implementing custom logic based
-    /// on the original type, even though the actual type has been erased.
+    /// Returns the [`TypeId`] of the original context.
     ///
     /// # Examples
     ///
     /// ```
-    /// use core::any::TypeId;
+    /// use std::{any::TypeId, io};
     ///
     /// use rootcause::prelude::*;
     /// use rootcause_preformat::{PreformatReportExt, PreformattedContext};
     ///
-    /// #[derive(Debug)]
-    /// struct DatabaseError {
-    ///     code: i32,
-    /// }
-    ///
-    /// impl core::fmt::Display for DatabaseError {
-    ///     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-    ///         write!(f, "Database error: {}", self.code)
-    ///     }
-    /// }
-    ///
-    /// let report: Report<DatabaseError> = report!(DatabaseError { code: 404 });
+    /// let report: Report<io::Error> = report!(io::Error::other("The disk is full"));
     /// let preformatted: Report<PreformattedContext> = report.preformat();
-    ///
-    /// // Even though the type is now PreformattedContext, we can still check
-    /// // what the original type was
-    /// assert_eq!(
-    ///     preformatted.current_context().original_type_id(),
-    ///     TypeId::of::<DatabaseError>()
-    /// );
+    /// let type_id: TypeId = preformatted.current_context().original_type_id();
+    /// assert_eq!(type_id, TypeId::of::<io::Error>());
     /// ```
-    ///
-    /// [`TypeId`]: core::any::TypeId
     pub fn original_type_id(&self) -> TypeId {
         self.original_type_id
     }
@@ -200,43 +100,11 @@ impl core::error::Error for PreformattedSource {
     }
 }
 
-/// An attachment that has been preformatted into `String`s for both
-/// [`Display`](core::fmt::Display) and [`Debug`](core::fmt::Debug).
+/// An attachment that only contains the output of the original one.
 ///
-/// This type stores the formatted output of an attachment along with metadata
-/// about the original type and preferred formatting styles. It's created
-/// automatically by [`PreformatReportExt::preformat`] and should not typically
-/// be constructed manually.
-///
-/// # Stored Information
-///
-/// - The original type's [`TypeId`] (accessible via [`original_type_id`])
-/// - Preformatted [`Display`](core::fmt::Display) output as a `String`
-/// - Preformatted [`Debug`](core::fmt::Debug) output as a `String`
-/// - Preferred formatting styles for both [`Display`](core::fmt::Display)
-///   and [`Debug`](core::fmt::Debug)
-///
-/// # Examples
-///
-/// ```
-/// use rootcause::prelude::*;
-/// use rootcause_preformat::PreformatReportExt;
-///
-/// // When a report is preformatted, all attachments become PreformattedAttachment
-/// let report: Report = report!("error").attach("some data");
-/// let preformatted = report.preformat();
-///
-/// // All attachments in a preformatted report are PreformattedAttachment
-/// // They preserve information about their original types
-/// for attachment in preformatted.attachments().iter() {
-///     // Each attachment remembers its original type through original_type_id()
-///     let _original_type = attachment.inner_type_id();
-/// }
-/// ```
-///
-/// [`PreformatReportExt::preformat`]: crate::PreformatReportExt::preformat
-/// [`original_type_id`]: PreformattedAttachment::original_type_id
-/// [`TypeId`]: core::any::TypeId
+/// It is created by [`preformat`](crate::PreformatReportExt::preformat). It
+/// contains the output for `{}` and `{:?}`, and the preferred formatting style.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub struct PreformattedAttachment {
     original_type_id: TypeId,
     display: String,
@@ -276,35 +144,8 @@ impl PreformattedAttachment {
         }
     }
 
-    /// Get the [`TypeId`] of the original attachment type before it was
-    /// preformatted.
-    ///
-    /// This can be useful for debugging or for implementing custom logic based
-    /// on the original attachment type, even though the actual type has
-    /// been erased.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::prelude::*;
-    /// use rootcause_preformat::{PreformatReportExt, PreformattedAttachment};
-    ///
-    /// let report: Report = report!("error").attach(42u32);
-    /// let preformatted = report.preformat();
-    ///
-    /// // After preformatting, all attachments are PreformattedAttachment
-    /// // They preserve the original type information
-    /// for attachment in preformatted.attachments().iter() {
-    ///     // Each PreformattedAttachment can tell you what type it originally was
-    ///     if let Some(preformatted) = attachment.downcast_inner::<PreformattedAttachment>() {
-    ///         let original_type = preformatted.original_type_id();
-    ///         // Can check if it was a specific type, e.g.:
-    ///         // if original_type == TypeId::of::<u32>() { ... }
-    ///     }
-    /// }
-    /// ```
-    ///
-    /// [`TypeId`]: core::any::TypeId
+    /// Returns the [`TypeId`] of the original attachment.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn original_type_id(&self) -> TypeId {
         self.original_type_id
     }

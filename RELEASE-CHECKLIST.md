@@ -4,9 +4,6 @@
   - `rootcause-backtrace/Cargo.toml`
   - `rootcause-tracing/Cargo.toml`
   - `rootcause-preformat/Cargo.toml`
-  - `rootcause-backtrace/README.md`
-  - `rootcause-tracing/README.md`
-  - `rootcause-preformat/README.md`
 - Grep for the old version number
 - Update CHANGELOG.md, including the links at the bottom
 - Run `cargo update`

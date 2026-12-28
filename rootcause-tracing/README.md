@@ -1,212 +1,76 @@
 # rootcause-tracing
 
-Tracing span support for the [rootcause](https://docs.rs/rootcause) error reporting library.
+Adds [`tracing`](https://docs.rs/tracing) spans to [rootcause](https://docs.rs/rootcause) reports.
 
 [![Crates.io](https://img.shields.io/crates/v/rootcause-tracing.svg)](https://crates.io/crates/rootcause-tracing)
 [![Documentation](https://docs.rs/rootcause-tracing/badge.svg)](https://docs.rs/rootcause-tracing)
 [![License: MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](https://github.com/rootcause-rs/rootcause#license)
 
-## Overview
+The spans show what the program was doing when an error happened, and with which values. This is especially useful in async code, where a backtrace mostly contains functions of the runtime.
 
-This crate provides automatic tracing span capture for rootcause error reports. When an error occurs, it captures the current tracing span information, helping you understand which operation was being performed when the error occurred.
-
-This is especially useful for:
-
-- Identifying which instrumented function failed
-- Debugging errors in async/concurrent code where stack traces are less useful
-- Complementing backtraces with high-level operation context
-
-## Quick Start
-
-Add to your `Cargo.toml`:
-
-```toml
-[dependencies]
-rootcause = "0.13.0"
-rootcause-tracing = "0.13.0"
-tracing = "0.1.44"
-tracing-subscriber = "0.3.22"
+```sh
+cargo add rootcause rootcause-tracing tracing tracing-subscriber
 ```
 
-**How it works:** rootcause-tracing needs two things:
-
-1. **`RootcauseLayer`** - A tracing layer that quietly captures span field values in the background
-2. **`SpanCollector`** (optional) - A rootcause hook that automatically attaches captured spans to all rootcause reports
-
-You add `RootcauseLayer` to your tracing subscriber alongside your existing layers (formatting, filtering, log forwarding, etc.). Each layer operates independently - `RootcauseLayer` captures span data for error reports while your other layers continue their normal work.
-
-Complete example with automatic span capture:
+Add the `RootcauseLayer` to your subscriber, and install the hook:
 
 ```rust
-use rootcause::hooks::Hooks;
+use rootcause::{hooks::Hooks, prelude::*};
 use rootcause_tracing::{RootcauseLayer, SpanCollector};
-use tracing_subscriber::{layer::SubscriberExt, Registry};
+use tracing_subscriber::layer::SubscriberExt;
+
+#[tracing::instrument]
+fn charge(amount: u32) -> Result<(), Report> {
+    Err(report!("The card was declined"))
+}
+
+#[tracing::instrument]
+fn checkout(user_id: u32) -> Result<(), Report> {
+    charge(30).context("Failed to place the order")?;
+    Ok(())
+}
 
 fn main() {
-    // 1. Set up tracing with RootcauseLayer (required)
-    let subscriber = Registry::default()
-        .with(RootcauseLayer)  // Captures span field values for error reports
-        .with(tracing_subscriber::fmt::layer());  // Regular tracing output
+    let subscriber = tracing_subscriber::fmt().finish().with(RootcauseLayer);
+    tracing::subscriber::set_global_default(subscriber).expect("a subscriber is already set");
 
-    tracing::subscriber::set_global_default(subscriber)
-        .expect("failed to set subscriber");
-
-    // 2. Install hook to automatically capture spans for all errors
     Hooks::new()
         .report_creation_hook(SpanCollector::new())
         .install()
-        .expect("failed to install hooks");
+        .expect("hooks are already installed");
 
-    // 3. Use your app normally - spans are captured automatically
-    if let Err(e) = run_app() {
-        eprintln!("{}", e);
+    if let Err(report) = checkout(42) {
+        eprintln!("{report}");
     }
 }
-
-#[tracing::instrument]
-fn run_app() -> Result<(), rootcause::Report> {
-    // Your application code
-    Ok(())
-}
 ```
 
-**Output:** Errors automatically show span context with field values:
+This prints:
 
-```
- ● Failed to process request
- ├ src/main.rs:45:10
- ╰ Tracing spans
-   │ process_request{user_id=42 session="abc-123"}
+```text
+ ● Failed to place the order
+ ├ src/main.rs:12
+ ├ Tracing spans:
+ │ │ checkout{user_id=42}
+ │ ╰─
+ │
+ ● The card was declined
+ ├ src/main.rs:7
+ ╰ Tracing spans:
+   │ charge{amount=30}
+   │ checkout{user_id=42}
    ╰─
 ```
 
-### Alternative: Manual Span Attachment
+If your program already builds a subscriber from layers, add `.with(RootcauseLayer)` to it. If it uses `tracing_subscriber::fmt::init()`, see the [documentation](https://docs.rs/rootcause-tracing) for a replacement that still reads `RUST_LOG`.
 
-If you prefer to attach spans selectively, use the `SpanExt` trait:
+The layer records the values of the spans, so it is always needed. The hook is optional: you can use `attach_span` for single reports instead.
 
-```rust
-use rootcause_tracing::SpanExt;
+See [`tracing_spans.rs`](examples/tracing_spans.rs) for a longer example.
 
-#[tracing::instrument]
-fn operation() -> Result<(), rootcause::Report> {
-    Err(rootcause::report!("failed"))
-}
+[`rootcause-backtrace`](https://docs.rs/rootcause-backtrace) adds backtraces instead, which show the functions that were called. You can use both at the same time.
 
-let result = operation().attach_span();  // Manually attach span to this error
-```
-
-**Note:** You still need `RootcauseLayer` in your subscriber setup (see above).
-
-### Migrating from `tracing_subscriber::fmt::init()`
-
-If you currently use `tracing_subscriber::fmt::init()`, you need to set up your subscriber manually to add `RootcauseLayer`.
-
-**Before:**
-
-```rust
-fn main() {
-    tracing_subscriber::fmt::init();  // Simple one-line setup
-    // ...
-}
-```
-
-**After:**
-
-```rust
-use rootcause_tracing::RootcauseLayer;
-use tracing_subscriber::{layer::SubscriberExt, Registry};
-
-fn main() {
-    // Set up subscriber with multiple layers
-    let subscriber = Registry::default()
-        .with(RootcauseLayer)  // Captures spans for error reports
-        .with(tracing_subscriber::fmt::layer());  // Console output (same as before)
-
-    tracing::subscriber::set_global_default(subscriber)
-        .expect("failed to set subscriber");
-    // ...
-}
-```
-
-**What changed:** Instead of `fmt::init()` creating a subscriber for you, you create it yourself with `Registry::default()`. This lets you add multiple layers. Add `RootcauseLayer` alongside your existing layers (formatting, filtering, etc.).
-
-## Nested Spans
-
-With nested instrumented functions, each error captures the full span hierarchy from the active span to the root:
-
-```text
-● Request failed
-├ Tracing spans
-│ │ handle_request{request_id="abc"}
-│ ╰─
-│
-● Auth check failed
-├ Tracing spans
-│ │ check_auth{user_id=42}
-│ │ handle_request{request_id="abc"}
-│ ╰─
-│
-● Database error
-╰ Tracing spans
-  │ query_db{query="SELECT..."}
-  │ check_auth{user_id=42}
-  │ handle_request{request_id="abc"}
-  ╰─
-```
-
-Spans are ordered innermost to outermost. See [`examples/tracing_spans.rs`](examples/tracing_spans.rs) for a complete example.
-
-## Configuration
-
-### Environment Variables
-
-Control tracing span capture behavior at runtime:
-
-- **`ROOTCAUSE_TRACING`** - Comma-separated options:
-  - `leafs` - Only capture tracing spans for leaf errors (errors without children)
-
-Example:
-
-```bash
-# Only capture tracing spans for leaf errors
-ROOTCAUSE_TRACING=leafs cargo run
-```
-
-### Programmatic Configuration
-
-Customize when tracing spans are captured:
-
-```rust
-use rootcause::hooks::Hooks;
-use rootcause_tracing::SpanCollector;
-
-let mut collector = SpanCollector::new();
-collector.capture_span_for_reports_with_children = false; // Only leaf errors
-
-Hooks::new()
-    .report_creation_hook(collector)
-    .install()
-    .expect("failed to install hooks");
-```
-
-## Comparison with Backtraces
-
-`rootcause-backtrace` and `rootcause-tracing` serve complementary purposes:
-
-| Feature              | rootcause-backtrace                  | rootcause-tracing                              |
-| -------------------- | ------------------------------------ | ---------------------------------------------- |
-| **What it captures** | Stack frames / function calls        | Tracing spans / logical operations             |
-| **Best for**         | Understanding call paths             | Understanding business logic flow              |
-| **Information type** | Technical: file:line, function names | Semantic: operation names, contextual metadata |
-| **Overhead**         | Moderate (symbol resolution)         | Low (span metadata already exists)             |
-
-For maximum debugging power, use both together!
-
-## Requirements
-
-- **`RootcauseLayer`** must be added to your tracing subscriber
-- A tracing subscriber must be configured (e.g., `tracing-subscriber::Registry`)
-- Spans must be entered for context to be captured (use `#[tracing::instrument]` or manual span entry)
+The supported Rust versions and the stability policy are the same as for [`rootcause`](https://github.com/rootcause-rs/rootcause#stability).
 
 #### License
 

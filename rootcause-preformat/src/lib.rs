@@ -12,48 +12,62 @@
 #![cfg_attr(nightly_extra_checks, feature(rustdoc_missing_doc_code_examples))]
 #![cfg_attr(nightly_extra_checks, deny(rustdoc::missing_doc_code_examples))]
 
-//! Preformatting extensions for [`rootcause`] error reports.
+//! Converts [`rootcause`] reports to reports that only contain strings.
 //!
-//! This crate adds the ability to turn a [`Report`] into a version where every
-//! context and attachment has been formatted into a `String` and the original
-//! types have been erased. The two storage types ([`PreformattedContext`] and
-//! [`PreformattedAttachment`]) plus a handful of extension traits are exposed:
+//! This is useful to:
 //!
-//! - [`PreformatReportExt::preformat`] — preformat an entire report tree.
-//! - [`PreformatAttachmentExt::preformat`] — preformat a single attachment.
-//! - [`PreformatRootExt::preformat_root`] — extract the typed root context and
-//!   return a preformatted report alongside it.
-//! - [`ContextTransformNestedExt::context_transform_nested`] — transform the
-//!   root context while nesting the original report as a preformatted child.
+//! - Send a [`Local`] report to another thread. A preformatted report is always
+//!   `Send + Sync`.
+//! - Modify a [`Cloneable`] report. A preformatted report is a new report, so
+//!   it is always [`Mutable`].
+//! - Keep the text of the values as it is now. For example, the spans of
+//!   `rootcause-tracing` are formatted when a report is printed, so they can
+//!   contain values that were recorded after the error.
 //!
-//! # Why preformat?
+//! The result is still a report, so you can add context and attachments to it,
+//! and return it with `?`. It has the same structure as the original one, and
+//! the same output with `{}` and `{:?}`. The values themselves are lost, so
+//! code can no longer search for a specific type of error.
 //!
-//! - **Regaining mutability**: After preformatting, you get back a [`Mutable`]
-//!   report even if the original was [`Cloneable`].
-//! - **Thread safety**: Non-`Send`/`Sync` error types can be preformatted to
-//!   produce a `Send + Sync` report that can cross thread boundaries.
-//! - **Preserving formatting**: The preformatted version will always display
-//!   the same way, even if the original types or hooks are no longer
-//!   available.
-//!
-//! # Quick Start
+//! # Examples
 //!
 //! ```
-//! use rootcause::{
-//!     markers::{Mutable, SendSync},
-//!     prelude::*,
-//! };
+//! use std::{rc::Rc, thread};
+//!
+//! use rootcause::{markers::Local, prelude::*};
 //! use rootcause_preformat::{PreformatReportExt, PreformattedContext};
 //!
-//! let report: Report = report!("database connection failed");
-//! let preformatted: Report<PreformattedContext, Mutable, SendSync> = report.preformat();
+//! let script: Rc<str> = "backup.lua".into();
+//! let report: Report<_, _, Local> = report!("The script failed").into_local().attach(script);
 //!
-//! // The preformatted report displays identically to the original
-//! assert_eq!(format!("{}", report), format!("{}", preformatted));
+//! let preformatted: Report<PreformattedContext> = report.preformat();
+//! assert_eq!(preformatted.to_string(), report.to_string());
+//!
+//! // `report` cannot be sent to another thread, because it contains an `Rc`
+//! thread::spawn(move || eprintln!("{preformatted}")).join().unwrap();
 //! ```
 //!
-//! [`Mutable`]: rootcause::markers::Mutable
+//! # Choosing a method
+//!
+//! | Method                         | Preformats                     | Result                                      |
+//! | ------------------------------ | ------------------------------ | ------------------------------------------- |
+//! | [`preformat`]                  | The whole report               | A new report                                |
+//! | [`preformat`][attachment]      | A single attachment            | A new attachment                            |
+//! | [`context_transform_nested`]   | Only the context at the root   | A new context, with the old one as a child  |
+//! | [`preformat_root`]             | Only the context at the root   | The context, and the report without it      |
+//!
+//! If your own error type contains the original error, such as
+//! `BackupError::Write(io::Error)`, use [`context_transform_nested`]. It moves
+//! the error into your type, and keeps a preformatted version of it in the
+//! report.
+//!
+//! [`Local`]: rootcause::markers::Local
 //! [`Cloneable`]: rootcause::markers::Cloneable
+//! [`Mutable`]: rootcause::markers::Mutable
+//! [`preformat`]: PreformatReportExt::preformat
+//! [attachment]: PreformatAttachmentExt::preformat
+//! [`context_transform_nested`]: ContextTransformNestedExt::context_transform_nested
+//! [`preformat_root`]: PreformatRootExt::preformat_root
 
 extern crate alloc;
 
@@ -68,75 +82,55 @@ mod preformatted;
 
 pub use preformatted::{PreformattedAttachment, PreformattedContext};
 
-/// Extension trait providing [`preformat`](Self::preformat) on [`Report`],
-/// [`ReportRef`], and [`ReportMut`].
-///
-/// # Examples
-///
-/// ```
-/// use rootcause::prelude::*;
-/// use rootcause_preformat::{PreformatReportExt, PreformattedContext};
-///
-/// let report: Report = report!("boom");
-/// let preformatted: Report<PreformattedContext, _, _> = report.preformat();
-/// ```
+/// Preformats a whole report.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub trait PreformatReportExt {
-    /// Creates a new report, which has the same structure as the current
-    /// report, but has all the contexts and attachments preformatted.
+    /// Creates a preformatted copy of the report, its children and all
+    /// attachments.
     ///
-    /// This can be useful, as the new report is mutable because it was just
-    /// created, and additionally the new report is [`Send`]+[`Sync`].
+    /// This does not run the [report creation
+    /// hooks](rootcause::hooks::report_creation), so the copy has the same
+    /// source locations as the original.
     ///
     /// # Examples
+    ///
+    /// Adding an attachment to a report that has several owners:
+    ///
     /// ```
-    /// # use rootcause::{prelude::*, ReportMut};
-    /// # use rootcause_preformat::{PreformatReportExt, PreformattedContext};
-    /// # #[derive(Default)]
-    /// # struct NonSendSyncError(core::cell::Cell<()>);
-    /// # let non_send_sync_error = NonSendSyncError::default();
-    /// # let mut report = report!(non_send_sync_error);
-    /// let report_mut: ReportMut<'_, NonSendSyncError, markers::Local> = report.as_mut();
-    /// let preformatted: Report<PreformattedContext, markers::Mutable, markers::SendSync> =
-    ///     report_mut.preformat();
-    /// assert_eq!(format!("{report}"), format!("{preformatted}"));
+    /// use rootcause::{markers::Cloneable, prelude::*};
+    /// use rootcause_preformat::{PreformatReportExt, PreformattedContext};
+    ///
+    /// let shared: Report<_, Cloneable> = report!("The upload failed").into_cloneable();
+    ///
+    /// let for_support: Report<PreformattedContext> = shared.preformat().attach("ticket: 118");
+    /// assert!(for_support.to_string().contains("ticket: 118"));
+    /// assert!(!shared.to_string().contains("ticket: 118"));
     /// ```
     #[track_caller]
     #[must_use]
     fn preformat(&self) -> Report<PreformattedContext, Mutable, SendSync>;
 }
 
-/// Extension trait providing [`preformat`](Self::preformat) on
-/// [`ReportAttachment`], [`ReportAttachmentRef`], and [`ReportAttachmentMut`].
-///
-/// # Examples
-///
-/// ```
-/// use rootcause::report_attachment::ReportAttachment;
-/// use rootcause_preformat::PreformatAttachmentExt;
-///
-/// let attachment = ReportAttachment::new_sendsync(42i32);
-/// let preformatted = attachment.preformat();
-/// assert_eq!(
-///     attachment.format_inner().to_string(),
-///     preformatted.format_inner().to_string()
-/// );
-/// ```
+/// Preformats a single attachment.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub trait PreformatAttachmentExt {
-    /// Creates a new attachment, with the inner attachment data preformatted.
-    ///
-    /// This can be useful, as the preformatted attachment is a newly allocated
-    /// object and additionally is [`Send`]+[`Sync`].
-    ///
-    /// See [`PreformattedAttachment`] for more information.
+    /// Creates a preformatted copy of the attachment.
     ///
     /// # Examples
     ///
+    /// Keeping only the attachments of a report:
+    ///
     /// ```
-    /// use rootcause::report_attachment::ReportAttachment;
+    /// use rootcause::{prelude::*, report_attachments::ReportAttachments};
     /// use rootcause_preformat::PreformatAttachmentExt;
     ///
-    /// let attachment = ReportAttachment::new_sendsync(42i32);
-    /// let preformatted = attachment.preformat();
+    /// let report: Report = report!("The upload failed").attach("size: 3 MB");
+    /// let details: ReportAttachments = report
+    ///     .attachments()
+    ///     .iter()
+    ///     .map(|attachment| attachment.preformat())
+    ///     .collect();
+    /// assert_eq!(details.get(1).unwrap().to_string(), "size: 3 MB");
     /// ```
     #[track_caller]
     #[must_use]
@@ -163,60 +157,31 @@ impl<'a, A: ?Sized> PreformatAttachmentExt for ReportAttachmentRef<'a, A> {
     }
 }
 
-/// Extension trait providing [`preformat_root`](Self::preformat_root) on
-/// [`Report`] with a [`Mutable`] root.
-///
-/// # Examples
-///
-/// ```
-/// use rootcause::prelude::*;
-/// use rootcause_preformat::{PreformatRootExt, PreformattedContext};
-///
-/// #[derive(Debug)]
-/// struct Boom;
-/// # impl std::fmt::Display for Boom {
-/// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "boom") }
-/// # }
-///
-/// let report: Report<Boom> = report!(Boom);
-/// let (_context, _preformatted): (Boom, Report<PreformattedContext>) = report.preformat_root();
-/// ```
+/// Preformats the context at the root, and returns the original one.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub trait PreformatRootExt<C, T>: Sized {
-    /// Extracts the context and returns it with a preformatted version of the
-    /// report.
+    /// Returns the context, and the report with a preformatted context in its
+    /// place.
     ///
-    /// Returns a tuple: the original typed context and a new report with
-    /// [`PreformattedContext`] containing the string representation. The
-    /// preformatted report maintains the same structure (children and
-    /// attachments). Useful when you need the typed value for processing and
-    /// the formatted version for display.
+    /// This is useful if you need the original value for something else, but
+    /// still want to print the report. The children and attachments are not
+    /// changed. If you want to use the context to create a new one,
+    /// [`context_transform_nested`] is simpler.
     ///
-    /// This is a lower-level method primarily for custom transformation logic.
-    /// Most users should use
-    /// [`context_transform_nested`](ContextTransformNestedExt::context_transform_nested)
-    /// instead.
-    ///
-    /// See also: [`preformat`](PreformatReportExt::preformat) (formats entire
-    /// hierarchy), [`into_parts`](rootcause::Report::into_parts) (extracts
-    /// without formatting),
-    /// [`current_context`](rootcause::ReportRef::current_context) (reference
-    /// without extraction).
+    /// [`context_transform_nested`]: ContextTransformNestedExt::context_transform_nested
     ///
     /// # Examples
     ///
     /// ```
-    /// # use rootcause::prelude::*;
-    /// # use rootcause_preformat::{PreformatRootExt, PreformattedContext};
-    /// # #[derive(Debug)]
-    /// struct MyError {
-    ///     code: u32
-    /// }
-    /// # impl std::fmt::Display for MyError {
-    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "error {}", self.code) }
-    /// # }
+    /// use std::io;
     ///
-    /// let report: Report<MyError> = report!(MyError { code: 500 });
-    /// let (context, preformatted): (MyError, Report<PreformattedContext>) = report.preformat_root();
+    /// use rootcause::prelude::*;
+    /// use rootcause_preformat::{PreformatRootExt, PreformattedContext};
+    ///
+    /// let report: Report<io::Error> = report!(io::Error::other("The disk is full"));
+    /// let (error, report): (io::Error, Report<PreformattedContext>) = report.preformat_root();
+    /// assert_eq!(error.to_string(), "The disk is full");
+    /// assert!(report.to_string().contains("The disk is full"));
     /// ```
     #[track_caller]
     #[must_use]
@@ -225,75 +190,52 @@ pub trait PreformatRootExt<C, T>: Sized {
         PreformattedContext: markers::ObjectMarkerFor<T>;
 }
 
-/// Extension trait providing
-/// [`context_transform_nested`](Self::context_transform_nested) on [`Report`]
-/// with a [`Mutable`] root, and on `Result<_, Report<_, Mutable, _>>`.
-///
-/// # Examples
-///
-/// ```
-/// use rootcause::prelude::*;
-/// use rootcause_preformat::ContextTransformNestedExt;
-///
-/// #[derive(Debug)]
-/// struct Inner;
-/// # impl std::fmt::Display for Inner {
-/// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "inner") }
-/// # }
-/// #[derive(Debug)]
-/// struct Outer(Inner);
-/// # impl std::fmt::Display for Outer {
-/// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "outer") }
-/// # }
-///
-/// let inner: Report<Inner> = report!(Inner);
-/// let wrapped: Report<Outer> = inner.context_transform_nested(Outer);
-/// ```
+/// Uses the context of a report to create a new context above it.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub trait ContextTransformNestedExt<C, T>: Sized {
-    /// The output type after transforming the context to `D`. Either
-    /// `Report<D, Mutable, T>` or `Result<V, Report<D, Mutable, T>>`. See
-    /// [`context_transform_nested`](Self::context_transform_nested) for an
-    /// example.
+    /// The converted type, which is a [`Report`], or a `Result` that contains
+    /// one.
     type Output<D: 'static>;
 
-    /// Transforms the context and nests the original report as a preformatted
-    /// child.
+    /// Adds a new context that is created from the current one.
     ///
-    /// Creates a new parent node with fresh hook data (location, backtrace),
-    /// but the original context type is lost—the child becomes
-    /// [`PreformattedContext`] and cannot be downcast.
+    /// The current context is moved into the closure, so the report keeps a
+    /// preformatted version of it. The new context gets its own source
+    /// location, because this runs the [report creation
+    /// hooks](rootcause::hooks::report_creation).
+    ///
+    /// There are two similar methods in rootcause:
+    ///
+    /// - [`context`](rootcause::Report::context) adds a context without
+    ///   changing the current one.
+    /// - [`context_transform`](rootcause::Report::context_transform) replaces
+    ///   the current context, and does not add a source location.
+    ///
+    /// See [`context_methods.rs`] for a comparison.
+    ///
+    /// [`context_methods.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/context_methods.rs
     ///
     /// # Examples
     ///
     /// ```
-    /// # use rootcause::prelude::*;
-    /// # use rootcause_preformat::ContextTransformNestedExt;
-    /// # #[derive(Debug)]
-    /// # struct LibError;
-    /// # impl std::fmt::Display for LibError {
-    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "lib error") }
-    /// # }
-    /// # #[derive(Debug)]
-    /// enum AppError {
-    ///     Lib(LibError)
+    /// use std::io;
+    ///
+    /// use rootcause::prelude::*;
+    /// use rootcause_preformat::ContextTransformNestedExt;
+    ///
+    /// #[derive(Debug, thiserror::Error)]
+    /// enum BackupError {
+    ///     #[error("The backup could not be written")]
+    ///     Write(io::Error),
     /// }
-    /// # impl std::fmt::Display for AppError {
-    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "app error") }
-    /// # }
     ///
-    /// let lib_report: Report<LibError> = report!(LibError);
-    /// let app_report: Report<AppError> = lib_report.context_transform_nested(AppError::Lib);
+    /// let report: Report<io::Error> = report!(io::Error::other("The disk is full"));
+    /// let report: Report<BackupError> = report.context_transform_nested(BackupError::Write);
+    /// println!("{report}");
+    /// # let output = report.to_string();
+    /// # assert!(output.contains("● The backup could not be written"));
+    /// # assert!(output.contains("● The disk is full"));
     /// ```
-    ///
-    /// # See Also
-    ///
-    /// - [`context()`](rootcause::Report::context) - Adds new parent, preserves
-    ///   child's type
-    /// - [`preformat_root()`](PreformatRootExt::preformat_root) - Lower-level
-    ///   operation used internally
-    /// - [`examples/context_methods.rs`] - Comparison guide
-    ///
-    /// [`examples/context_methods.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/context_methods.rs
     #[track_caller]
     #[must_use]
     fn context_transform_nested<F, D>(self, f: F) -> Self::Output<D>
@@ -542,3 +484,8 @@ mod tests {
         }
     }
 }
+
+/// Compiles and runs the examples in the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
