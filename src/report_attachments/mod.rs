@@ -1,40 +1,17 @@
-//! Collections of report attachments.
+//! Lists of attachments.
 //!
-//! This module provides the [`ReportAttachments`] type for managing collections
-//! of attachments that can be added to reports. Attachments provide additional
-//! context or debugging information beyond the main error chain.
+//! [`ReportAttachments`] is the type of the attachments of a report. You get it
+//! from [`Report::attachments`] and [`Report::attachments_mut`]. See
+//! [`report_attachment`](mod@crate::report_attachment) for how to work with a
+//! single attachment.
 //!
-//! # Overview
+//! To add a list to an existing report, use
+//! `report.attachments_mut().extend(list)`. To create a report with a list, use
+//! [`Report::from_parts`].
 //!
-//! The [`ReportAttachments`] type is similar to a
-//! `Vec<ReportAttachment<Dynamic, T>>` but provides a more convenient API for
-//! working with collections of type-erased attachments. It includes methods
-//! for:
-//!
-//! - Adding and removing attachments with [`push`] and [`pop`]
-//! - Iterating over attachments with [`iter`]
-//! - Converting between thread safety markers with [`into_local`]
-//!
-//! # Examples
-//!
-//! ```
-//! use rootcause::{report_attachment::ReportAttachment, report_attachments::ReportAttachments};
-//!
-//! let mut attachments = ReportAttachments::new_sendsync();
-//! attachments.push(ReportAttachment::new("debug info").into_dynamic());
-//! attachments.push(ReportAttachment::new(42).into_dynamic());
-//!
-//! assert_eq!(attachments.len(), 2);
-//!
-//! for attachment in attachments.iter() {
-//!     println!("Attachment type: {:?}", attachment.inner_type_id());
-//! }
-//! ```
-//!
-//! [`push`]: ReportAttachments::push
-//! [`pop`]: ReportAttachments::pop
-//! [`iter`]: ReportAttachments::iter
-//! [`into_local`]: ReportAttachments::into_local
+//! [`Report::attachments`]: crate::Report::attachments
+//! [`Report::attachments_mut`]: crate::Report::attachments_mut
+//! [`Report::from_parts`]: crate::Report::from_parts
 
 mod iter;
 mod owned;

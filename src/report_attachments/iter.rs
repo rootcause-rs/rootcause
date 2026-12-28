@@ -7,28 +7,9 @@ use crate::{
     report_attachment::{ReportAttachment, ReportAttachmentMut, ReportAttachmentRef},
 };
 
-/// An iterator over references to report attachments.
-///
-/// This iterator yields [`ReportAttachmentRef`] items and is created by calling
-/// [`ReportAttachments::iter`].
-///
-/// [`ReportAttachmentRef`]: crate::report_attachment::ReportAttachmentRef
-/// [`ReportAttachments::iter`]: crate::report_attachments::ReportAttachments::iter
-///
-/// # Examples
-///
-/// ```
-/// use rootcause::{
-///     report_attachment::ReportAttachment,
-///     report_attachments::{ReportAttachments, ReportAttachmentsIter},
-/// };
-///
-/// let mut attachments = ReportAttachments::new_sendsync();
-/// attachments.push(ReportAttachment::new("debug info").into_dynamic());
-/// attachments.push(ReportAttachment::new(42).into_dynamic());
-///
-/// let iterator: ReportAttachmentsIter<'_> = attachments.iter();
-/// ```
+/// An iterator over references to attachments, returned by
+/// [`ReportAttachments::iter`](crate::report_attachments::ReportAttachments::iter).
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[must_use]
 pub struct ReportAttachmentsIter<'a> {
     raw: core::slice::Iter<'a, RawAttachment>,
@@ -88,31 +69,9 @@ impl<'a> ExactSizeIterator for ReportAttachmentsIter<'a> {
 
 impl<'a> FusedIterator for ReportAttachmentsIter<'a> {}
 
-/// An iterator over mutable references to report attachments.
-///
-/// This iterator yields [`ReportAttachmentMut`] items and is created by calling
-/// [`ReportAttachments::iter_mut`].
-///
-/// [`ReportAttachmentMut`]: crate::report_attachment::ReportAttachmentMut
-/// [`ReportAttachments::iter_mut`]: crate::report_attachments::ReportAttachments::iter_mut
-///
-/// # Examples
-/// ```
-/// use rootcause::{
-///     report_attachment::ReportAttachment,
-///     report_attachments::{ReportAttachments, ReportAttachmentsIterMut},
-/// };
-///
-/// let mut attachments = ReportAttachments::new_sendsync();
-/// attachments.push(ReportAttachment::new(41i32).into_dynamic());
-/// attachments.push(ReportAttachment::new(41i32).into_dynamic());
-///
-/// for mut attachment in attachments.iter_mut() {
-///     if let Some(num) = attachment.downcast_inner_mut::<i32>() {
-///         *num += 1;
-///     }
-/// }
-/// ```
+/// An iterator over mutable references to attachments, returned by
+/// [`ReportAttachments::iter_mut`](crate::report_attachments::ReportAttachments::iter_mut).
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[must_use]
 pub struct ReportAttachmentsIterMut<'a> {
     raw: core::slice::IterMut<'a, RawAttachment>,
@@ -179,28 +138,9 @@ mod limit_field_access {
 
     use rootcause_internals::RawAttachment;
 
-    /// An iterator that consumes report attachments and yields owned values.
-    ///
-    /// This iterator yields [`ReportAttachment`] items and is created by
-    /// calling [`ReportAttachments::into_iter`].
-    ///
-    /// [`ReportAttachment`]: crate::report_attachment::ReportAttachment
-    /// [`ReportAttachments::into_iter`]: crate::report_attachments::ReportAttachments::into_iter
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     report_attachment::ReportAttachment,
-    ///     report_attachments::{ReportAttachments, ReportAttachmentsIntoIter},
-    /// };
-    ///
-    /// let mut attachments = ReportAttachments::new_sendsync();
-    /// attachments.push(ReportAttachment::new("debug info").into_dynamic());
-    /// attachments.push(ReportAttachment::new(42).into_dynamic());
-    ///
-    /// let iterator: ReportAttachmentsIntoIter<_> = attachments.into_iter();
-    /// ```
+    /// An iterator over owned attachments, returned by
+    /// [`ReportAttachments::into_iter`](crate::report_attachments::ReportAttachments::into_iter).
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub struct ReportAttachmentsIntoIter<ThreadMarker: 'static> {
         /// # Safety

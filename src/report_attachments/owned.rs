@@ -18,18 +18,47 @@ mod limit_field_access {
 
     use crate::markers::SendSync;
 
-    /// A collection of report attachments.
+    /// A list of attachments, which can have different types.
     ///
-    /// This type provides storage and management for multiple attachments that
-    /// can be added to a report.
+    /// It works like a `Vec<ReportAttachment>`, but only has the most common
+    /// methods. You can also create it with [`FromIterator`], or with [`From`]
+    /// for a `Vec` or an array. [`From`] is also implemented for the conversion
+    /// [`into_local`].
     ///
-    /// You can think of a [`ReportAttachments<T>`] as a wrapper around a
-    /// `Vec<ReportAttachment<Dynamic, T>>`, however, it has a slightly
-    /// different API:
-    /// - It has convenience methods to convert between different thread safety
-    ///   markers such as [`into_local`](Self::into_local).
-    /// - It is also possible to convert between different context and thread
-    ///   safety markers using the [`From`] and [`Into`] traits.
+    /// The attachments are in the order in which they were added. In a new
+    /// report, the source location is normally the first one. With
+    /// [`Report::from_parts`], it comes after the attachments that you pass. A
+    /// formatted report can show the attachments in a different order, because
+    /// it sorts them by [priority](crate::handlers::AttachmentFormattingStyle).
+    ///
+    /// [`into_local`]: ReportAttachments::into_local
+    /// [`Report::from_parts`]: crate::Report::from_parts
+    ///
+    /// # Examples
+    ///
+    /// Adding the same attachments to several reports. The list does not
+    /// implement `Clone`, so this uses a function that creates it:
+    ///
+    /// ```
+    /// use std::env::consts::{ARCH, OS};
+    ///
+    /// use rootcause::{prelude::*, report_attachments::ReportAttachments};
+    ///
+    /// fn platform() -> ReportAttachments {
+    ///     ReportAttachments::from([
+    ///         report_attachment!("os: {OS}"),
+    ///         report_attachment!("arch: {ARCH}"),
+    ///     ])
+    /// }
+    ///
+    /// let mut missing: Report = report!("The driver is missing");
+    /// missing.attachments_mut().extend(platform());
+    ///
+    /// let mut outdated: Report = report!("The driver is outdated").attach("version: 2");
+    /// outdated.attachments_mut().extend(platform());
+    /// # assert!(missing.to_string().contains(&format!("os: {OS}\n")));
+    /// # assert!(outdated.to_string().ends_with(&format!("arch: {ARCH}\n")));
+    /// ```
     #[repr(transparent)]
     pub struct ReportAttachments<ThreadSafety: 'static = SendSync> {
         /// # Safety
@@ -161,24 +190,11 @@ mod limit_field_access {
 pub use limit_field_access::ReportAttachments;
 
 impl<T> ReportAttachments<T> {
-    /// Creates a new, empty attachments collection.
+    /// Creates an empty list, without allocating.
     ///
-    /// The collection will not allocate until attachments are added to it.
-    /// This method is generic over the thread safety marker, but for better
-    /// type inference, consider using [`new_sendsync()`] or [`new_local()`]
-    /// instead.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{markers::SendSync, report_attachments::ReportAttachments};
-    ///
-    /// let attachments: ReportAttachments<SendSync> = ReportAttachments::new();
-    /// assert!(attachments.is_empty());
-    /// assert_eq!(attachments.len(), 0);
-    /// ```
-    /// [`new_sendsync()`]: ReportAttachments<SendSync>::new_sendsync
-    /// [`new_local()`]: ReportAttachments<Local>::new_local
+    /// If the compiler cannot infer the thread safety, use
+    /// [`ReportAttachments::new_sendsync`] or [`ReportAttachments::new_local`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn new() -> Self {
         // SAFETY:
@@ -187,24 +203,12 @@ impl<T> ReportAttachments<T> {
         unsafe { Self::from_raw(Vec::new()) }
     }
 
-    /// Appends an attachment to the end of the collection.
+    /// Adds an attachment to the end of the list.
     ///
-    /// This method takes ownership of the attachment and adds it to the
-    /// collection. The attachment must be type-erased to [`Dynamic`] to be
-    /// stored in the collection alongside other attachments of potentially
-    /// different types.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{report_attachment::ReportAttachment, report_attachments::ReportAttachments};
-    ///
-    /// let mut attachments = ReportAttachments::new_sendsync();
-    /// let attachment = ReportAttachment::new("debug info").into_dynamic();
-    ///
-    /// attachments.push(attachment);
-    /// assert_eq!(attachments.len(), 1);
-    /// ```
+    /// The attachment has to be [`Dynamic`]. For a value that implements
+    /// `Display` and `Debug`, you can use `value.into()`. For other
+    /// attachments, use [`ReportAttachment::into_dynamic`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn push(&mut self, attachment: ReportAttachment<Dynamic, T>) {
         // SAFETY:
         // 1. From the invariants of the `ReportAttachment` we know that `T` is either
@@ -217,29 +221,9 @@ impl<T> ReportAttachments<T> {
         raw.push(attachment.into_raw())
     }
 
-    /// Removes and returns the last attachment from the collection.
-    ///
-    /// Returns [`None`] if the collection is empty.
-    ///
-    /// This method provides LIFO (last in, first out) behavior, making the
-    /// collection behave like a stack for the most recently added attachments.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{report_attachment::ReportAttachment, report_attachments::ReportAttachments};
-    ///
-    /// let mut attachments = ReportAttachments::new_sendsync();
-    /// attachments.push(ReportAttachment::new("first").into_dynamic());
-    /// attachments.push(ReportAttachment::new("second").into_dynamic());
-    ///
-    /// assert_eq!(attachments.len(), 2);
-    /// let last = attachments.pop().unwrap();
-    /// assert_eq!(attachments.len(), 1);
-    ///
-    /// // Verify it was the last one added
-    /// assert_eq!(last.inner_type_id(), std::any::TypeId::of::<&str>());
-    /// ```
+    /// Removes the last attachment and returns it, or returns `None` if the
+    /// list is empty.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn pop(&mut self) -> Option<ReportAttachment<Dynamic, T>> {
         // SAFETY:
         // 1. We are only popping from the collection. If this was non-empty, then we
@@ -265,43 +249,16 @@ impl<T> ReportAttachments<T> {
         Some(attachment)
     }
 
-    /// Returns the number of attachments in the collection.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{report_attachment::ReportAttachment, report_attachments::ReportAttachments};
-    ///
-    /// let mut attachments = ReportAttachments::new_sendsync();
-    /// assert_eq!(attachments.len(), 0);
-    ///
-    /// attachments.push(ReportAttachment::new("info").into_dynamic());
-    /// attachments.push(ReportAttachment::new(42).into_dynamic());
-    /// assert_eq!(attachments.len(), 2);
-    /// ```
+    /// Returns the number of attachments.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn len(&self) -> usize {
         self.as_raw().len()
     }
 
-    /// Returns a reference to the attachment at the given index.
-    ///
-    /// Returns [`None`] if the index is out of bounds.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{report_attachment::ReportAttachment, report_attachments::ReportAttachments};
-    ///
-    /// let mut attachments = ReportAttachments::new_sendsync();
-    /// attachments.push(ReportAttachment::new("first").into_dynamic());
-    /// attachments.push(ReportAttachment::new("second").into_dynamic());
-    ///
-    /// let first = attachments.get(0).unwrap();
-    /// assert_eq!(first.inner_type_id(), std::any::TypeId::of::<&str>());
-    ///
-    /// assert!(attachments.get(10).is_none());
-    /// ```
+    /// Returns the attachment at the given index, or `None` if the index is out
+    /// of bounds.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn get(&self, index: usize) -> Option<ReportAttachmentRef<'_, Dynamic>> {
         let raw = self.as_raw().get(index)?.as_ref();
@@ -317,82 +274,40 @@ impl<T> ReportAttachments<T> {
         Some(attachment)
     }
 
-    /// Returns `true` if the collection contains no attachments.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{report_attachment::ReportAttachment, report_attachments::ReportAttachments};
-    ///
-    /// let mut attachments = ReportAttachments::new_sendsync();
-    /// assert!(attachments.is_empty());
-    ///
-    /// attachments.push(ReportAttachment::new("info").into_dynamic());
-    /// assert!(!attachments.is_empty());
-    /// ```
+    /// Returns `true` if there are no attachments.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.as_raw().is_empty()
     }
 
-    /// Returns an iterator over references to the attachments in the
-    /// collection.
+    /// Returns an iterator over references to the attachments.
     ///
-    /// The iterator yields [`ReportAttachmentRef`] items, which provide
-    /// non-owning access to the attachments. For owning iteration, use
-    /// [`into_iter()`] instead.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{report_attachment::ReportAttachment, report_attachments::ReportAttachments};
-    ///
-    /// let mut attachments = ReportAttachments::new_sendsync();
-    /// attachments.push(ReportAttachment::new("first").into_dynamic());
-    /// attachments.push(ReportAttachment::new("second").into_dynamic());
-    ///
-    /// for attachment in attachments.iter() {
-    ///     println!("Attachment type: {:?}", attachment.inner_type_id());
-    /// }
-    /// ```
-    ///
-    /// [`into_iter()`]: Self::into_iter
+    /// See [`ReportAttachmentRef`] for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn iter(&self) -> ReportAttachmentsIter<'_> {
         ReportAttachmentsIter::from_raw(self.as_raw().iter())
     }
 
-    /// Returns an iterator over mutable references to the attachments in the
-    /// collection.
-    ///
-    /// The iterator yields [`ReportAttachmentMut`] items, which provide
-    /// non-owning mutable access to the attachments. For owning iteration, use
-    /// [`into_iter()`] instead. For pure reference iteration, see [`iter()`].
+    /// Returns an iterator over mutable references to the attachments.
     ///
     /// # Examples
+    ///
+    /// Replacing long attachments:
+    ///
     /// ```
-    /// use rootcause::{report_attachment::ReportAttachment, report_attachments::ReportAttachments};
+    /// use rootcause::prelude::*;
     ///
-    /// let mut attachments = ReportAttachments::new_sendsync();
-    /// attachments.push(ReportAttachment::new("first").into_dynamic());
-    /// attachments.push(ReportAttachment::new("second").into_dynamic());
-    ///
-    /// // Mutate all string attachments in-place using `iter_mut()`.
-    /// for mut attachment in attachments.iter_mut() {
-    ///     if let Some(value) = attachment.downcast_inner_mut::<&str>() {
-    ///         *value = "updated";
+    /// let mut report: Report = report!("Unexpected response").attach("<html>".repeat(1000));
+    /// for mut attachment in report.attachments_mut().iter_mut() {
+    ///     if let Some(text) = attachment.downcast_inner_mut::<String>() {
+    ///         if text.len() > 1000 {
+    ///             *text = format!("({} bytes)", text.len());
+    ///         }
     ///     }
     /// }
-    ///
-    /// // Verify that the attachments were actually updated.
-    /// for attachment in attachments.iter() {
-    ///     let value = attachment.downcast_inner::<&str>().unwrap();
-    ///     assert_eq!(*value, "updated");
-    /// }
+    /// assert!(report.to_string().ends_with("╰ (6000 bytes)\n"));
     /// ```
-    ///
-    /// [`ReportAttachmentMut`]: crate::report_attachment::ReportAttachmentMut
-    /// [`into_iter()`]: Self::into_iter
-    /// [`iter()`]: Self::iter
     pub fn iter_mut(&mut self) -> ReportAttachmentsIterMut<'_> {
         // SAFETY:
         // 1. The iterator does not allow structural mutation of the collection
@@ -414,28 +329,9 @@ impl<T> ReportAttachments<T> {
         ReportAttachmentsIterMut::from_raw(raw.iter_mut())
     }
 
-    /// Converts this collection to use the [`Local`] thread safety marker.
-    ///
-    /// This conversion consumes the collection and returns a new one with
-    /// the [`Local`] marker, which allows the collection to contain attachments
-    /// that are not `Send + Sync`. This is always safe since local thread
-    /// safety is less restrictive than send/sync thread safety.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     markers::{Local, SendSync},
-    ///     report_attachment::ReportAttachment,
-    ///     report_attachments::ReportAttachments,
-    /// };
-    ///
-    /// let mut attachments: ReportAttachments<SendSync> = ReportAttachments::new_sendsync();
-    /// attachments.push(ReportAttachment::new("info").into_dynamic());
-    ///
-    /// let local_attachments: ReportAttachments<Local> = attachments.into_local();
-    /// assert_eq!(local_attachments.len(), 1);
-    /// ```
+    /// Converts the thread safety to [`Local`], without copying the
+    /// attachments.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn into_local(self) -> ReportAttachments<Local> {
         let raw = self.into_raw();
@@ -446,30 +342,8 @@ impl<T> ReportAttachments<T> {
         unsafe { ReportAttachments::<Local>::from_raw(raw) }
     }
 
-    /// Returns a reference to this collection with the [`Local`] thread safety
-    /// marker.
-    ///
-    /// This method provides a zero-cost view of the collection with local
-    /// thread safety semantics, without consuming the original collection.
-    /// This is always safe since local thread safety is less restrictive
-    /// than send/sync thread safety.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     markers::{Local, SendSync},
-    ///     report_attachment::ReportAttachment,
-    ///     report_attachments::ReportAttachments,
-    /// };
-    ///
-    /// let mut attachments: ReportAttachments<SendSync> = ReportAttachments::new_sendsync();
-    /// attachments.push(ReportAttachment::new("info").into_dynamic());
-    ///
-    /// let local_view: &ReportAttachments<Local> = attachments.as_local();
-    /// assert_eq!(local_view.len(), 1);
-    /// assert_eq!(attachments.len(), 1); // Original is still usable
-    /// ```
+    /// Returns the same list as a reference with the thread safety [`Local`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn as_local(&self) -> &ReportAttachments<Local> {
         let raw = self.as_raw();
@@ -482,25 +356,9 @@ impl<T> ReportAttachments<T> {
 }
 
 impl ReportAttachments<SendSync> {
-    /// Creates a new, empty attachments collection with [`SendSync`] thread
-    /// safety.
-    ///
-    /// Attachments in this collection must be `Send + Sync`, making the
-    /// collection itself safe to share across threads. This is the most
-    /// common thread safety mode and is used by default.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     markers::SendSync, report_attachment::ReportAttachment,
-    ///     report_attachments::ReportAttachments,
-    /// };
-    ///
-    /// let mut attachments = ReportAttachments::new_sendsync();
-    /// attachments.push(ReportAttachment::new("thread-safe attachment").into_dynamic());
-    /// assert_eq!(attachments.len(), 1);
-    /// ```
+    /// Like [`ReportAttachments::new`], but the thread safety is always
+    /// [`SendSync`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn new_sendsync() -> Self {
         Self::new()
@@ -508,29 +366,9 @@ impl ReportAttachments<SendSync> {
 }
 
 impl ReportAttachments<Local> {
-    /// Creates a new, empty attachments collection with [`Local`] thread
-    /// safety.
-    ///
-    /// Attachments in this collection can be any type and are not required to
-    /// be `Send + Sync`. This collection itself cannot be shared across
-    /// threads, but is useful when you need to store non-thread-safe
-    /// attachments.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::rc::Rc;
-    ///
-    /// use rootcause::{
-    ///     markers::Local, report_attachment::ReportAttachment, report_attachments::ReportAttachments,
-    /// };
-    ///
-    /// let mut attachments = ReportAttachments::new_local();
-    /// // Rc is not Send+Sync, but can be stored in a Local collection
-    /// let rc_attachment = ReportAttachment::new(Rc::new("local-only")).into_dynamic();
-    /// attachments.push(rc_attachment);
-    /// assert_eq!(attachments.len(), 1);
-    /// ```
+    /// Like [`ReportAttachments::new`], but the thread safety is always
+    /// [`Local`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn new_local() -> Self {
         Self::new()

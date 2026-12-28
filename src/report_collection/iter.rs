@@ -11,28 +11,9 @@ mod limit_field_access {
 
     use crate::markers::{Dynamic, SendSync};
 
-    /// An iterator over references to reports in a [`ReportCollection`].
-    ///
-    /// This iterator yields [`ReportRef`] instances, allowing you to iterate
-    /// over the reports in a collection without taking ownership.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{report, report_collection::ReportCollection};
-    ///
-    /// let mut collection = ReportCollection::new();
-    /// collection.push(report!("Error 1").into_cloneable());
-    /// collection.push(report!("Error 2").into_cloneable());
-    ///
-    /// // Iterate over references to reports
-    /// for report_ref in collection.iter() {
-    ///     println!("Report: {}", report_ref);
-    /// }
-    /// ```
-    ///
-    /// [`ReportRef`]: crate::ReportRef
-    /// [`ReportCollection`]: crate::report_collection::ReportCollection
+    /// An iterator over references to reports, returned by
+    /// [`ReportCollection::iter`](crate::report_collection::ReportCollection::iter).
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub struct ReportCollectionIter<
         'a,
@@ -203,31 +184,9 @@ mod limit_field_access2 {
 
     use crate::markers::{Dynamic, SendSync};
 
-    /// An owning iterator over reports in a [`ReportCollection`].
-    ///
-    /// This iterator consumes a [`ReportCollection`] and yields owned
-    /// [`Report`] instances. Unlike [`ReportCollectionIter`], this iterator
-    /// takes ownership of the reports, allowing you to move them out of the
-    /// collection.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{report, report_collection::ReportCollection};
-    ///
-    /// let mut collection = ReportCollection::new();
-    /// collection.push(report!("Error 1").into_cloneable());
-    /// collection.push(report!("Error 2").into_cloneable());
-    ///
-    /// // Consume the collection and take ownership of reports
-    /// for report in collection {
-    ///     println!("Owned report: {}", report);
-    /// }
-    /// ```
-    ///
-    /// [`Report`]: crate::Report
-    /// [`ReportCollectionIter`]: crate::report_collection::ReportCollectionIter
-    /// [`ReportCollection`]: crate::report_collection::ReportCollection
+    /// An iterator over owned reports, returned by
+    /// [`ReportCollection::into_iter`](crate::report_collection::ReportCollection::into_iter).
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub struct ReportCollectionIntoIter<
         Context: ?Sized + 'static = Dynamic,

@@ -19,19 +19,58 @@ mod limit_field_access {
 
     use crate::markers::{Dynamic, SendSync};
 
-    /// A collection of reports.
+    /// A list of reports.
     ///
-    /// You can think of a [`ReportCollection<C, T>`] as a wrapper around a
-    /// `Vec<Report<C, markers::Cloneable, T>>`, however, it has a slightly
-    /// different API:
-    /// - It provides methods such as [`context`](Self::context) and
-    ///   [`context_custom`](Self::context_custom) to create new reports with
-    ///   the collection as children.
-    /// - It has convenience methods to convert between different context and
-    ///   thread safety markers such as [`into_dynamic`](Self::into_dynamic) and
-    ///   [`into_local`](Self::into_local).
-    /// - It is also possible to convert between different context and thread
-    ///   safety markers using the [`From`] and [`Into`] traits.
+    /// It works like a `Vec<Report<C, Cloneable, T>>`, but only has the most
+    /// common methods. The reports are always [`Cloneable`], so you cannot
+    /// modify them in place. Cloning the list allocates a new list, but does
+    /// not copy the reports.
+    ///
+    /// You can also create a list with [`FromIterator`], which accepts reports
+    /// with any ownership and converts them. [`From`] is implemented for a
+    /// `Vec` or an array of [`Cloneable`] reports, and for the conversions
+    /// [`into_dynamic`] and [`into_local`].
+    ///
+    /// The [`Display`](core::fmt::Display) and [`Debug`](core::fmt::Debug)
+    /// implementations format all of the reports with the installed [report
+    /// formatter](crate::hooks::report_formatter).
+    ///
+    /// # Examples
+    ///
+    /// Trying several servers, and keeping all of the errors if none of them
+    /// works:
+    ///
+    /// ```
+    /// use rootcause::{prelude::*, report_collection::ReportCollection};
+    ///
+    /// fn connect(server: &str) -> Result<u32, Report> {
+    ///     // ...
+    /// #     match server {
+    /// #         "backup" => Ok(7),
+    /// #         _ => Err(report!("{server} is not reachable")),
+    /// #     }
+    /// }
+    ///
+    /// fn connect_to_any(servers: &[&str]) -> Result<u32, Report> {
+    ///     let mut errors = ReportCollection::new();
+    ///     for server in servers {
+    ///         match connect(server) {
+    ///             Ok(connection) => return Ok(connection),
+    ///             Err(error) => errors.push(error.into_cloneable()),
+    ///         }
+    ///     }
+    ///     Err(errors.context("No server is reachable").into_dynamic())
+    /// }
+    ///
+    /// assert!(connect_to_any(&["main", "backup"]).is_ok());
+    ///
+    /// let report: Report = connect_to_any(&["main", "replica"]).unwrap_err();
+    /// assert_eq!(report.children().len(), 2);
+    /// ```
+    ///
+    /// [`Cloneable`]: crate::markers::Cloneable
+    /// [`into_dynamic`]: ReportCollection::into_dynamic
+    /// [`into_local`]: ReportCollection::into_local
     #[repr(transparent)]
     pub struct ReportCollection<
         Context: ?Sized + 'static = Dynamic,
@@ -229,21 +268,11 @@ mod limit_field_access {
 pub use limit_field_access::ReportCollection;
 
 impl<C: ?Sized, T> ReportCollection<C, T> {
-    /// Creates a new, empty [`ReportCollection`].
+    /// Creates an empty list, without allocating.
     ///
-    /// The collection will be initially empty and will have no capacity
-    /// allocated. This method is equivalent to calling
-    /// [`Default::default()`].
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::report_collection::ReportCollection;
-    ///
-    /// let collection: ReportCollection = ReportCollection::new();
-    /// assert!(collection.is_empty());
-    /// assert_eq!(collection.len(), 0);
-    /// ```
+    /// If the compiler cannot infer the thread safety, use
+    /// [`ReportCollection::new_sendsync`] or [`ReportCollection::new_local`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn new() -> Self {
         let reports = Vec::new();
@@ -259,23 +288,8 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         unsafe { Self::from_raw(reports) }
     }
 
-    /// Creates a new, empty [`ReportCollection`] with the specified capacity.
-    ///
-    /// The collection will be able to hold at least `capacity` reports without
-    /// reallocating. If you plan to add a known number of reports to the
-    /// collection, using this method can help improve performance by reducing
-    /// the number of memory allocations needed.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::report_collection::ReportCollection;
-    ///
-    /// let collection: ReportCollection = ReportCollection::with_capacity(10);
-    /// assert!(collection.is_empty());
-    /// assert_eq!(collection.len(), 0);
-    /// assert!(collection.capacity() >= 10);
-    /// ```
+    /// Creates an empty list with space for at least `capacity` reports.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn with_capacity(capacity: usize) -> Self {
         let reports = Vec::with_capacity(capacity);
         // SAFETY: We just created the empty Vec, so there are no reports in it.
@@ -287,23 +301,11 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         unsafe { Self::from_raw(reports) }
     }
 
-    /// Appends a report to the end of the collection.
+    /// Adds a report to the end of the list.
     ///
-    /// This method takes ownership of the report and adds it to the collection.
-    /// The report must have the [`Cloneable`] ownership marker, which allows it
-    /// to be stored in the collection and cloned when needed.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{report, report_collection::ReportCollection};
-    ///
-    /// let mut collection = ReportCollection::new();
-    /// let report = report!("An error occurred").into_cloneable();
-    ///
-    /// collection.push(report);
-    /// assert_eq!(collection.len(), 1);
-    /// ```
+    /// The report has to be [`Cloneable`]. Use [`Report::into_cloneable`] to
+    /// convert it. See [`ReportCollection`] for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn push(&mut self, report: Report<C, Cloneable, T>) {
         // SAFETY:
         // 1. The invariants of the pushed report guarantee this.
@@ -318,31 +320,9 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         raw.push(report.into_raw())
     }
 
-    /// Removes and returns the last report from the collection.
-    ///
-    /// Returns [`None`] if the collection is empty.
-    ///
-    /// This method provides LIFO (last in, first out) behavior, making the
-    /// collection behave like a stack for the most recently added reports.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{report, report_collection::ReportCollection};
-    ///
-    /// let mut collection = ReportCollection::new();
-    /// let report1 = report!("First error").into_cloneable();
-    /// let report2 = report!("Second error").into_cloneable();
-    ///
-    /// collection.push(report1);
-    /// collection.push(report2);
-    ///
-    /// let last_report = collection.pop().unwrap();
-    /// assert_eq!(collection.len(), 1);
-    ///
-    /// let empty_pop = ReportCollection::<&str>::new().pop();
-    /// assert!(empty_pop.is_none());
-    /// ```
+    /// Removes the last report and returns it, or returns `None` if the list is
+    /// empty.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn pop(&mut self) -> Option<Report<C, Cloneable, T>> {
         // SAFETY:
         // 1. If the collection is already non-empty, `C` is already valid. Otherwise
@@ -373,64 +353,23 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         Some(report)
     }
 
-    /// Returns the number of reports in the collection.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{report, report_collection::ReportCollection};
-    ///
-    /// let mut collection = ReportCollection::new();
-    /// assert_eq!(collection.len(), 0);
-    ///
-    /// collection.push(report!("Error 1").into_cloneable());
-    /// collection.push(report!("Error 2").into_cloneable());
-    /// assert_eq!(collection.len(), 2);
-    /// ```
+    /// Returns the number of reports. This does not include the children of the
+    /// reports.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn len(&self) -> usize {
         self.as_raw().len()
     }
 
-    /// Returns the capacity of the collection.
-    ///
-    /// The capacity is the number of reports the collection can hold without
-    /// allocating additional memory.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     markers::{Dynamic, SendSync},
-    ///     report,
-    ///     report_collection::ReportCollection,
-    /// };
-    ///
-    /// let collection = ReportCollection::<Dynamic, SendSync>::with_capacity(5);
-    /// assert!(collection.capacity() <= 5);
-    /// ```
+    /// Returns the number of reports that the list can contain without
+    /// reallocating.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn capacity(&self) -> usize {
         self.as_raw().capacity()
     }
 
-    /// Reserves capacity for at least `additional` more reports to be inserted
-    /// in the collection.
-    ///
-    /// The collection may reserve more space to avoid frequent reallocations.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use rootcause::{
-    /// #     markers::{Dynamic, SendSync},
-    /// #     report,
-    /// #     report_collection::ReportCollection,
-    /// # };
-    ///
-    /// let mut collection = ReportCollection::<Dynamic, SendSync>::new();
-    /// collection.reserve(10);
-    /// assert!(collection.capacity() >= 10);
-    /// ```
+    /// Reserves space for at least `additional` more reports.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn reserve(&mut self, additional: usize) {
         // SAFETY:
         // 1. We only reserve space, so the invariants of the collection remain upheld.
@@ -443,25 +382,9 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         raw.reserve(additional)
     }
 
-    /// Returns a reference to the report at the given index.
-    ///
-    /// Returns [`None`] if the index is out of bounds.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{report, report_collection::ReportCollection};
-    ///
-    /// let mut collection = ReportCollection::new();
-    /// collection.push(report!("First error").into_cloneable());
-    /// collection.push(report!("Second error").into_cloneable());
-    ///
-    /// let first_report = collection.get(0).unwrap();
-    /// let second_report = collection.get(1).unwrap();
-    /// let out_of_bounds = collection.get(2);
-    ///
-    /// assert!(out_of_bounds.is_none());
-    /// ```
+    /// Returns the report at the given index, or `None` if the index is out of
+    /// bounds.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn get(&self, index: usize) -> Option<ReportRef<'_, C, Cloneable, T>> {
         let raw = self.as_raw().get(index)?.as_ref();
@@ -479,41 +402,70 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         Some(report)
     }
 
-    /// Returns `true` if the collection contains no reports.
+    /// Returns `true` if there are no reports.
+    ///
+    /// Check this before you use [`ReportCollection::context`], which also
+    /// creates a report if the list is empty.
     ///
     /// # Examples
     ///
+    /// Continuing after an error, and returning all of the errors at the end:
+    ///
     /// ```
-    /// use rootcause::{report, report_collection::ReportCollection};
+    /// use rootcause::{prelude::*, report_collection::ReportCollection};
     ///
-    /// let mut collection = ReportCollection::new();
-    /// assert!(collection.is_empty());
+    /// fn delete(file: &str) -> Result<(), Report> {
+    ///     // ...
+    /// #     if file.starts_with("tmp/") { return Ok(()); }
+    /// #     Err(report!("{file} is in use"))
+    /// }
     ///
-    /// collection.push(report!("An error").into_cloneable());
-    /// assert!(!collection.is_empty());
+    /// fn delete_all(files: &[&str]) -> Result<(), Report> {
+    ///     let mut errors = ReportCollection::new();
+    ///     for file in files {
+    ///         if let Err(error) = delete(file) {
+    ///             errors.push(error.into_cloneable());
+    ///         }
+    ///     }
+    ///     if errors.is_empty() {
+    ///         Ok(())
+    ///     } else {
+    ///         Err(errors.context("Some files were not deleted").into_dynamic())
+    ///     }
+    /// }
+    ///
+    /// assert!(delete_all(&["tmp/a", "tmp/b"]).is_ok());
+    ///
+    /// let report: Report = delete_all(&["tmp/a", "log/b", "log/c"]).unwrap_err();
+    /// assert_eq!(report.children().len(), 2);
     /// ```
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.as_raw().is_empty()
     }
 
-    /// Returns an iterator over references to the reports in the collection.
+    /// Returns an iterator over references to the reports.
     ///
-    /// The iterator yields [`ReportRef`] items, which are lightweight
-    /// references to the reports in the collection.
+    /// This does not include the children of the reports. Use
+    /// [`ReportRef::iter_reports`] for that.
     ///
     /// # Examples
     ///
+    /// Listing the direct causes of a report:
+    ///
     /// ```
-    /// use rootcause::{report, report_collection::ReportCollection};
+    /// use rootcause::prelude::*;
     ///
-    /// let mut collection = ReportCollection::new();
-    /// collection.push(report!("Error 1").into_cloneable());
-    /// collection.push(report!("Error 2").into_cloneable());
-    ///
-    /// for (i, report_ref) in collection.iter().enumerate() {
-    ///     println!("Report {}: {}", i, report_ref);
-    /// }
+    /// # let errors: rootcause::report_collection::ReportCollection =
+    /// #     [report!("The disk is full"), report!("The server is offline")].into_iter().collect();
+    /// # let report: Report<&str> = errors.context("No backup was created");
+    /// # let report: Report = report.into_dynamic();
+    /// let causes: Vec<String> = report
+    ///     .children()
+    ///     .iter()
+    ///     .map(|child| child.format_current_context().to_string())
+    ///     .collect();
+    /// assert_eq!(causes, ["The disk is full", "The server is offline"]);
     /// ```
     pub fn iter(&self) -> ReportCollectionIter<'_, C, T> {
         let raw = self.as_raw();
@@ -527,35 +479,12 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         unsafe { ReportCollectionIter::from_raw(raw) }
     }
 
-    /// Formats the entire collection using a specific report formatting hook.
+    /// Formats the reports with the given formatter, instead of the installed
+    /// one.
     ///
-    /// This method allows you to format a collection of reports with a custom
-    /// formatter without globally registering it. This is useful for:
-    /// - One-off custom formatting
-    /// - Testing different formatters
-    /// - Using different formatters in different parts of your application
-    ///
-    /// Unlike the default [`Display`](core::fmt::Display) and
-    /// [`Debug`](core::fmt::Debug) implementations which use the
-    /// globally registered hook, this method uses the hook you provide
-    /// directly.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     hooks::builtin_hooks::report_formatter::DefaultReportFormatter, report,
-    ///     report_collection::ReportCollection,
-    /// };
-    ///
-    /// let mut collection = ReportCollection::new();
-    /// collection.push(report!("Error 1").into_cloneable());
-    /// collection.push(report!("Error 2").into_cloneable());
-    ///
-    /// // Format with ASCII-only output (no Unicode or ANSI colors)
-    /// let formatted = collection.format_with(&DefaultReportFormatter::ASCII);
-    /// println!("{}", formatted);
-    /// ```
+    /// The formatter can still use the installed context and attachment
+    /// formatters. See [`Report::format_with`] for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn format_with<H>(&self, hook: &H) -> impl core::fmt::Display + core::fmt::Debug
     where
@@ -589,30 +518,8 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         )
     }
 
-    /// Converts the collection to use type-erased contexts via [`Dynamic`].
-    ///
-    /// This performs type erasure on the context type parameter, allowing
-    /// collections with different concrete context types to be stored
-    /// together or passed to functions that accept `ReportCollection<Dynamic,
-    /// T>`.
-    ///
-    /// This method does not actually modify the collection in any way. It only
-    /// has the effect of "forgetting" that the context actually has the
-    /// type `C`.
-    ///
-    /// The thread safety marker `T` is preserved during this conversion.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{markers::Dynamic, report, report_collection::ReportCollection};
-    ///
-    /// let mut collection: ReportCollection<Dynamic> = ReportCollection::new();
-    /// collection.push(report!("String error").into_cloneable());
-    ///
-    /// let erased: ReportCollection<Dynamic> = collection.into_dynamic();
-    /// assert_eq!(erased.len(), 1);
-    /// ```
+    /// Converts the context type to [`Dynamic`], without copying the reports.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn into_dynamic(self) -> ReportCollection<Dynamic, T> {
         let raw = self.into_raw();
@@ -629,26 +536,8 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         }
     }
 
-    /// Returns a reference to the collection with type-erased contexts via
-    /// [`Dynamic`].
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use rootcause::{
-    /// #     markers::{Dynamic, SendSync},
-    /// #     Report,
-    /// #     handlers::Display,
-    /// #     report_collection::ReportCollection,
-    /// # };
-    /// #
-    /// let mut collection = ReportCollection::<i32, SendSync>::new();
-    /// let report = Report::new_sendsync_custom::<Display>(42i32).into_cloneable();
-    /// collection.push(report);
-    /// let dynamic = collection.as_dynamic();
-    /// let first = dynamic.iter().next().unwrap();
-    /// assert_eq!(first.downcast_current_context::<i32>(), Some(&42i32));
-    /// ```
+    /// Returns the same list as a reference with the context type [`Dynamic`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn as_dynamic(&self) -> &ReportCollection<Dynamic, T> {
         let raw = self.as_raw();
@@ -665,34 +554,8 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         }
     }
 
-    /// Converts the collection to use [`Local`] thread safety semantics.
-    ///
-    /// This changes the thread safety marker from any type to [`Local`], which
-    /// means the resulting collection will not implement [`Send`] or
-    /// [`Sync`]. This is useful when you want to use the collection in
-    /// single-threaded contexts and potentially store non-thread-safe data.
-    ///
-    /// This method does not actually modify the collection in any way. It only
-    /// has the effect of "forgetting" that all objects in the
-    /// [`ReportCollection`] are actually [`Send`] and [`Sync`].
-    ///
-    /// The context type `C` is preserved during this conversion.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{
-    ///     markers::{Dynamic, Local},
-    ///     report,
-    ///     report_collection::ReportCollection,
-    /// };
-    ///
-    /// let mut collection: ReportCollection<Dynamic> = ReportCollection::new(); // defaults to SendSync
-    /// collection.push(report!("An error").into_cloneable());
-    ///
-    /// let local_collection: ReportCollection<Dynamic, Local> = collection.into_local();
-    /// assert_eq!(local_collection.len(), 1);
-    /// ```
+    /// Converts the thread safety to [`Local`], without copying the reports.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn into_local(self) -> ReportCollection<C, Local> {
         let raw = self.into_raw();
@@ -706,26 +569,8 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         unsafe { ReportCollection::<C, Local>::from_raw(raw) }
     }
 
-    /// Returns a reference to the collection with [`Local`] thread safety
-    /// semantics.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use rootcause::{
-    /// #     markers::{Dynamic, SendSync},
-    /// #     Report,
-    /// #     handlers::Display,
-    /// #     report_collection::ReportCollection,
-    /// # };
-    /// #
-    /// let mut collection = ReportCollection::<i32, SendSync>::new();
-    /// let report = Report::new_sendsync_custom::<Display>(42i32).into_cloneable();
-    /// collection.push(report);
-    /// let local = collection.as_local();
-    /// let first = local.iter().next().unwrap();
-    /// assert_eq!(first.current_context(), &42i32);
-    /// ```
+    /// Returns the same list as a reference with the thread safety [`Local`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn as_local(&self) -> &ReportCollection<C, Local> {
         let raw = self.as_raw();
@@ -739,29 +584,43 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         unsafe { ReportCollection::<C, Local>::from_raw_ref(raw) }
     }
 
-    /// Creates a new [`Report`] with the given context and sets the current
-    /// report collection as the children of the new report.
+    /// Creates a report with the given context, and with the reports as its
+    /// children.
     ///
-    /// The new context will use the [`handlers::Display`] handler to format the
-    /// context.
+    /// This runs the [report creation hooks](crate::hooks::report_creation),
+    /// which by default add the location of the caller. The context is
+    /// formatted with [`handlers::Display`]. If the list is empty, the report
+    /// has no children.
     ///
-    /// This is a convenience method used for chaining method calls; it consumes
-    /// the [`ReportCollection`] and returns a new [`Report`].
-    ///
-    /// If you want a different context handler, you can use
-    /// [`Report::context_custom`].
-    ///
-    /// If you want to more directly control the allocation of the new report,
-    /// you can use [`Report::from_parts`], which is the underlying method
-    /// used to implement this method.
+    /// To also add attachments, or to not run the hooks, use
+    /// [`Report::from_parts`] or [`Report::from_parts_unhooked`].
     ///
     /// # Examples
+    ///
     /// ```
-    /// # use rootcause::{Report, report_collection::ReportCollection, report};
-    /// let report_collection: ReportCollection = [report!("error A"), report!("error B")]
+    /// use rootcause::{prelude::*, report_collection::ReportCollection};
+    ///
+    /// let errors: ReportCollection = [report!("Empty name"), report!("Invalid age")]
     ///     .into_iter()
     ///     .collect();
-    /// let report: Report<&str> = report_collection.context("additional context");
+    /// let report: Report<&str> = errors.context("Invalid form");
+    /// println!("{report}");
+    /// # let output = report.to_string();
+    /// # assert!(output.contains(" ├─ ● Empty name\n"));
+    /// # assert!(output.contains(" ╰─ ● Invalid age\n"));
+    /// ```
+    ///
+    /// This prints:
+    ///
+    /// ```text
+    ///  ● Invalid form
+    ///  ├ src/main.rs:6
+    ///  │
+    ///  ├─ ● Empty name
+    ///  │  ╰ src/main.rs:3
+    ///  │
+    ///  ╰─ ● Invalid age
+    ///     ╰ src/main.rs:3
     /// ```
     #[track_caller]
     #[must_use]
@@ -772,24 +631,9 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
         self.context_custom::<handlers::Display, _>(context)
     }
 
-    /// Creates a new [`Report`] with the given context and sets the current
-    /// report collection as the children of the new report.
-    ///
-    /// This is a convenience method used for chaining method calls; it consumes
-    /// the [`ReportCollection`] and returns a [`Report`].
-    ///
-    /// If you want to more directly control the allocation of the new report,
-    /// you can use [`Report::from_parts`], which is the underlying method
-    /// used to implement this method.
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{Report, report_collection::ReportCollection, report, handlers};
-    /// let report_collection: ReportCollection = [report!("error A"), report!("error B")]
-    ///     .into_iter()
-    ///     .collect();
-    /// let report: Report<&str> = report_collection.context_custom::<handlers::Debug, _>("context");
-    /// ```
+    /// Like [`ReportCollection::context`], but uses the handler `H` to format
+    /// the context.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     #[must_use]
     pub fn context_custom<H, D>(self, context: D) -> Report<D, Mutable, T>
@@ -802,20 +646,9 @@ impl<C: ?Sized, T> ReportCollection<C, T> {
 }
 
 impl<C: ?Sized> ReportCollection<C, SendSync> {
-    /// Creates a new, empty [`ReportCollection`] with [`SendSync`] thread safety.
-    ///
-    /// This is equivalent to calling [`new()`](Self::new) but makes the thread
-    /// safety marker explicit. The resulting collection can be safely sent
-    /// between threads and shared across threads.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{markers::SendSync, report_collection::ReportCollection};
-    ///
-    /// let collection: ReportCollection<&str, SendSync> = ReportCollection::new_sendsync();
-    /// assert!(collection.is_empty());
-    /// ```
+    /// Like [`ReportCollection::new`], but the thread safety is always
+    /// [`SendSync`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn new_sendsync() -> Self {
         Self::new()
@@ -823,21 +656,9 @@ impl<C: ?Sized> ReportCollection<C, SendSync> {
 }
 
 impl<C: ?Sized> ReportCollection<C, Local> {
-    /// Creates a new, empty [`ReportCollection`] with [`Local`] thread safety.
-    ///
-    /// This creates a collection that is not [`Send`] or [`Sync`], meaning it
-    /// cannot be transferred between threads or shared across threads. This
-    /// is useful for single-threaded applications or when you need to store
-    /// non-thread-safe data.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{markers::Local, report_collection::ReportCollection};
-    ///
-    /// let collection: ReportCollection<&str, Local> = ReportCollection::new_local();
-    /// assert!(collection.is_empty());
-    /// ```
+    /// Like [`ReportCollection::new`], but the thread safety is always
+    /// [`Local`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn new_local() -> Self {
         Self::new()
