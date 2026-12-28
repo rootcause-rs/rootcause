@@ -543,7 +543,7 @@ impl<T> ReportAttachment<Dynamic, T> {
         if TypeId::of::<A>() == self.inner_type_id() {
             // SAFETY:
             // 1. We just checked that the type IDs match
-            let attachment = unsafe { self.downcast_unchecked() };
+            let attachment = unsafe { self.downcast_attachment_unchecked() };
 
             Ok(attachment)
         } else {
@@ -562,7 +562,7 @@ impl<T> ReportAttachment<Dynamic, T> {
     ///    [`ReportAttachment::inner_type_id`].
     #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
-    pub unsafe fn downcast_unchecked<A>(self) -> ReportAttachment<A, T>
+    pub unsafe fn downcast_attachment_unchecked<A>(self) -> ReportAttachment<A, T>
     where
         A: Sized + 'static,
     {

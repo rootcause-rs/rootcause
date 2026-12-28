@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Most public structs with public fields are now `#[non_exhaustive]`, so that fields can be added without a breaking change. The fields are still public. Use the new constructors for the formatting styles, and for `DefaultReportFormatter`, `BacktraceFilter`, `BacktraceCollector` and `SpanCollector` start from a preset or constructor and assign the fields you want to change [#146](https://github.com/rootcause-rs/rootcause/issues/146).
 - `AttachmentFormattingPlacement` and `BacktraceEntry` are now `#[non_exhaustive]` [#146](https://github.com/rootcause-rs/rootcause/issues/146).
 - `ReportMut::attach` and `ReportMut::attach_custom` are no longer `#[must_use]`, since they modify the report in place.
+- `ReportAttachment::downcast_unchecked` is now called `downcast_attachment_unchecked`, like the same method on `ReportAttachmentRef` and `ReportAttachmentMut`.
 
 ### Fixed
 

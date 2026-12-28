@@ -207,7 +207,7 @@ fn attachment_downcasts() {
     // SAFETY:
     // 1. The type was checked above
     let attachment: ReportAttachment<String> =
-        unsafe { attachment.into_dynamic().downcast_unchecked() };
+        unsafe { attachment.into_dynamic().downcast_attachment_unchecked() };
     assert_eq!(attachment.inner(), "a 1 2");
 }
 
