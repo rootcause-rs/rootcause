@@ -102,6 +102,8 @@
 //!     .init();
 //! ```
 //!
+//! If `RUST_LOG` is not set, this shows messages up to the level `INFO`.
+//!
 //! In this example, the filter only applies to the log output. If you add a
 //! filter to the whole subscriber, or use `tracing_subscriber::fmt()`, the
 //! spans that it disables are also missing from the reports.
