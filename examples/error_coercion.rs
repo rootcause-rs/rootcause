@@ -50,7 +50,7 @@ fn parse_value(input: &str) -> Result<u32, Report<ParseError>> {
 // Report (dynamic) accepts any error type
 fn process_file(path: &str) -> Result<u32, Report> {
     // io::Error → Report
-    let contents = fs::read_to_string(path).attach(format!("Path: {path}"))?;
+    let contents = fs::read_to_string(path).attach_with(|| format!("Path: {path}"))?;
 
     // Report<ParseError> → Report
     let value = parse_value(&contents)?;

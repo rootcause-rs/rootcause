@@ -129,6 +129,7 @@ CI runs the doctests under Miri. Before you remove an example, make sure that a 
 - **Always compile**: examples run as doctests.
 - **Always include type annotations**: use explicit types on let bindings to help readers understand what they're working with. Only leave out the type annotations when they are truly obvious from context.
 - **Use imports**: prefer `use` statements over full type paths; `use rootcause::prelude::*;` for most examples.
+- **Use `attach_with` for computed attachments on a `Result`**: write `.attach_with(|| format!(...))` instead of `.attach(format!(...))`, so that the value is only created if there is an error. The same applies to `context_with`. On an existing report, use `attach`.
 - **Prefer `report!()` macro**: use `report!()` instead of `Report::new()` unless specifically demonstrating the constructor.
 - **Use `'_` for lifetimes**: when lifetime parameters are needed, use `'_` unless the specific lifetime is important.
 - **Use `std` in examples**: while this is a `no_std` crate, documentation examples run as normal Rust. Prefer `std::` imports (e.g., `std::error::Error`, `std::fmt`) over `core::` or `alloc::` in examples. The actual library code should still use `core::` and `alloc::` appropriately.

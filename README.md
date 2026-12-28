@@ -28,7 +28,7 @@ use rootcause::prelude::*;
 
 fn count_users(path: &str) -> Result<usize, Report> {
     let users: String = fs::read_to_string(path)
-        .attach(format!("path: {path}"))
+        .attach_with(|| format!("path: {path}"))
         .context("Failed to read the user list")?;
     Ok(users.lines().count())
 }
@@ -51,7 +51,7 @@ This prints:
  ╰ path: users.txt
 ```
 
-The original error is at the bottom. `context` added the step above it, and `attach` added the path. By default, a report also contains the source location where each step was created.
+The original error is at the bottom. `context` added the step above it, and `attach_with` added the path. It is like `attach`, but only runs the closure if there is an error. By default, a report also contains the source location where each step was created.
 
 ## Getting started
 
@@ -236,27 +236,32 @@ These features are in separate crates, to keep the core library lightweight:
 
 ## Comparison with other libraries
 
-|                                        | anyhow | error-stack | rootcause                  |
-| -------------------------------------- | ------ | ----------- | -------------------------- |
-| Error type in the function signature   | No     | Required    | Optional                   |
-| Attachments, separate from the context | No     | Yes         | Yes                        |
-| Several errors in one report           | No     | Yes         | Yes                        |
-| Source location of each context        | No     | Yes         | Yes                        |
-| Backtraces                             | Yes    | Yes         | With `rootcause-backtrace` |
-| `tracing` spans                        | No     | Yes         | With `rootcause-tracing`   |
-| Serialization with `serde`             | No     | Yes         | No                         |
-| Cloning                                | No     | No          | Yes                        |
-| Values that are not `Send + Sync`      | No     | No          | Yes                        |
-| Hooks                                  | No     | Formatting  | Creation and formatting    |
+|                                        | anyhow             | error-stack                                                      | rootcause                                                      |
+| -------------------------------------- | ------------------ | ---------------------------------------------------------------- | -------------------------------------------------------------- |
+| Error type in the function signature   | No                 | Required                                                         | Optional                                                       |
+| Structure of a report                  | A chain of errors  | A tree where each context and each attachment is a separate node | A tree where each node has a context, attachments and children |
+| Attachments, separate from the context | No                 | Yes                                                              | Yes                                                            |
+| Several errors in one report           | No                 | Yes                                                              | Yes                                                            |
+| Source location of each context        | No                 | Yes                                                              | Yes                                                            |
+| Backtraces                             | Yes                | Yes                                                              | With `rootcause-backtrace`                                     |
+| `tracing` spans                        | No                 | Yes                                                              | With `rootcause-tracing`                                       |
+| Serialization                          | With your own code | With `serde`, in a fixed format                                  | With your own code                                             |
+| Cloning                                | No                 | No                                                               | Yes                                                            |
+| Values that are not `Send + Sync`      | No                 | No                                                               | Yes                                                            |
+| Hooks                                  | No                 | Formatting                                                       | Creation and formatting                                        |
 
-This compares anyhow 1.0, error-stack 0.8 and rootcause 1.0. You can use rootcause together with these libraries and with eyre: the `compat-anyhow1`, `compat-error-stack08` and `compat-eyre06` features have [conversions in both directions](https://docs.rs/rootcause/latest/rootcause/compat/).
+This compares anyhow 1.0, error-stack 0.8 and rootcause 1.0.
+
+rootcause does not implement `Serialize`, because the right format depends on the application. You can read all contexts, attachments and children of a report, and serialize them in the format that you need.
+
+You can use rootcause together with these libraries and with eyre: the `compat-anyhow1`, `compat-error-stack08` and `compat-eyre06` features have [conversions in both directions](https://docs.rs/rootcause/latest/rootcause/compat/).
 
 ## Stability
 
-rootcause follows semantic versioning, as described in [Cargo's SemVer guidelines](https://doc.rust-lang.org/cargo/reference/semver.html). From version 1.0, there are no breaking changes to the public API within a major version. As in the standard library, an addition can in rare cases require a type annotation in your code.
+rootcause follows semantic versioning, as described in [Cargo's SemVer guidelines](https://doc.rust-lang.org/cargo/reference/semver.html). From version 1.0, there are no breaking changes to the public API within a major version, except in the cases below. As in the standard library, an addition can in rare cases require a type annotation in your code.
 
 - **Output**: The formatted output of a report can change in any version. The same applies to the information that is collected automatically, such as source locations. To handle an error in code, look for the types that you need instead of parsing the output.
-- **Compatibility features**: Each `compat-*` feature supports one semver-compatible range of versions of another library, such as error-stack 0.8. Support for a new incompatible version is added as a new feature. We do not remove a feature within a major version, even if the other library is no longer maintained or has a security issue. In that case, we mark the feature as deprecated in the documentation.
+- **Compatibility features**: Each `compat-*` feature supports one semver-compatible range of versions of another library, such as error-stack 0.8. Support for a new incompatible version is added as a new feature. We normally keep the existing features within a major version. We can remove one in a minor version if the supported versions of the other library are abandoned, yanked, or have a security issue that is not fixed.
 - **Companion crates**: `rootcause-backtrace`, `rootcause-tracing` and `rootcause-preformat` follow the same rules, but can get a new major version independently of `rootcause`. For example, this can be necessary for a new incompatible version of `tracing`.
 - **Internals**: `rootcause-internals`, and items that are hidden from the documentation, have no stability guarantee. The items that `rootcause` re-exports from `rootcause-internals` are covered.
 - **Soundness**: If safe code can cause undefined behavior through one of these crates, and there is no compatible fix, we may make a breaking change in a minor or patch version.

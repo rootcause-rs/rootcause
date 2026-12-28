@@ -34,10 +34,11 @@ fn load_config(path: &str) -> Result<String, Report> {
     Ok(content)
 }
 
-// Use .attach() to add debugging data
+// Use .attach() to add debugging data. Use .attach_with() if the value has to be
+// computed, so that this only happens if there is an error
 fn load_config_with_debug_info(path: &str) -> Result<String, Report> {
     let content = load_config(path)
-        .attach(format!("Config path: {path}"))
+        .attach_with(|| format!("Config path: {path}"))
         .attach("Expected format: TOML")?;
     Ok(content)
 }
@@ -46,7 +47,7 @@ fn load_config_with_debug_info(path: &str) -> Result<String, Report> {
 fn startup(config_path: &str, environment: &str) -> Result<(), Report> {
     let _config = load_config_with_debug_info(config_path)
         .context("Application startup failed")
-        .attach(format!("Environment: {environment}"))?;
+        .attach_with(|| format!("Environment: {environment}"))?;
 
     Ok(())
 }

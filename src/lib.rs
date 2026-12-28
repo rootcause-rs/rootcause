@@ -47,7 +47,7 @@
 //!
 //! fn count_users(path: &str) -> Result<usize, Report> {
 //!     let users: String = fs::read_to_string(path)
-//!         .attach(format!("path: {path}"))
+//!         .attach_with(|| format!("path: {path}"))
 //!         .context("Failed to read the user list")?;
 //!     Ok(users.lines().count())
 //! }
@@ -74,8 +74,9 @@
 //! ```
 //!
 //! The original error is at the bottom. [`context`] added the step above it, and
-//! [`attach`] added the path. By default, a report also contains the source
-//! location where each step was created.
+//! [`attach_with`] added the path. It is like [`attach`], but only runs the closure
+//! if there is an error. By default, a report also contains the source location
+//! where each step was created.
 //!
 //! For a longer introduction, see the [`basic.rs`] example.
 //!
@@ -248,6 +249,7 @@
 //! [`Local`]: crate::markers::Local
 //! [`context`]: crate::prelude::ResultExt::context
 //! [`attach`]: crate::prelude::ResultExt::attach
+//! [`attach_with`]: crate::prelude::ResultExt::attach_with
 //! [`ResultExt`]: crate::prelude::ResultExt
 //! [`IteratorExt`]: crate::prelude::IteratorExt
 //! [`OptionExt`]: crate::option_ext::OptionExt
