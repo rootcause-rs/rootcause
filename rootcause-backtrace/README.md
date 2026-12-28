@@ -85,6 +85,7 @@ When an error with a backtrace is printed:
 
 Control backtrace behavior at runtime:
 
+- **`RUST_BACKTRACE=0`** - Do not capture backtraces automatically
 - **`RUST_BACKTRACE=full`** - Show all frames with full file paths (no filtering)
 - **`ROOTCAUSE_BACKTRACE`** - Comma-separated options:
   - `leafs` - Only capture backtraces for leaf errors (errors without children)

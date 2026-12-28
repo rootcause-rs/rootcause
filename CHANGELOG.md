@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rootcause-backtrace`, `rootcause-tracing` and `rootcause-preformat` no longer require the exact same version of `rootcause`, but accept any semver-compatible version [#209](https://github.com/rootcause-rs/rootcause/issues/209).
 - Most public structs with public fields are now `#[non_exhaustive]`, so that fields can be added without a breaking change. The fields are still public. Use the new constructors for the formatting styles, and for `DefaultReportFormatter`, `BacktraceFilter`, `BacktraceCollector` and `SpanCollector` start from a preset or constructor and assign the fields you want to change [#146](https://github.com/rootcause-rs/rootcause/issues/146).
 - `AttachmentFormattingPlacement` and `BacktraceEntry` are now `#[non_exhaustive]` [#146](https://github.com/rootcause-rs/rootcause/issues/146).
+- `BacktraceCollector::new_from_env` in `rootcause-backtrace` now respects `RUST_BACKTRACE=0`, and does not capture backtraces. Set the new field `enabled` to `true` to capture them anyway. `attach_backtrace` still always captures one.
 - `ReportMut::attach` and `ReportMut::attach_custom` are no longer `#[must_use]`, since they modify the report in place.
 - `ReportAttachment::downcast_unchecked` is now called `downcast_attachment_unchecked`, like the same method on `ReportAttachmentRef` and `ReportAttachmentMut`.
 
