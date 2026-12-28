@@ -72,7 +72,7 @@ cargo add rootcause
 
 Then use `Report` as the error type of a function, and add context and attachments where they are useful.
 
-- The `?` operator works for all errors that implement `Error + Send + Sync`. For `Box<dyn Error + Send + Sync>`, call [`into_rootcause()`](https://docs.rs/rootcause/latest/rootcause/compat/) first. This also works for the errors of libraries such as anyhow, if you enable the matching `compat-*` feature.
+- The `?` operator works for all errors that implement `Error + Send + Sync`. If a function only uses `?` on such errors, you only have to change its return type. For `Box<dyn Error + Send + Sync>`, call [`into_rootcause()`](https://docs.rs/rootcause/latest/rootcause/compat/) first. This also works for the errors of libraries such as anyhow, if you enable the matching `compat-*` feature.
 - `report!` and `bail!` create a report from a message or from your own error type.
 - To return a report from `main`, use [`MainReport`](https://docs.rs/rootcause/latest/rootcause/compat/struct.MainReport.html), which prints it as in the example above.
 - The crate is `no_std`, but requires `alloc`.
@@ -81,13 +81,13 @@ To learn more:
 
 - [`examples/basic.rs`](examples/basic.rs) is a longer introduction.
 - The [documentation](https://docs.rs/rootcause) explains the concepts, and has a list of where to find things.
-- The [examples directory](examples/README.md) has programs for many use cases, including how to [migrate from anyhow](examples/anyhow_migration.rs) in steps.
+- The [examples directory](examples/README.md) has programs for many use cases.
 
 ## Why rootcause?
 
 ### Report several failures at once
 
-Most reports are a simple chain, as in the example above. If several operations fail, a report can also contain all of the failures. This is useful when you validate input, because the user gets all of the errors at once:
+Most reports are a simple chain, as in the example above. If several operations fail, a report can also contain all of the failures. This is useful for retries and parallel tasks, and when you validate input, because the user gets all of the errors at once:
 
 ```rust
 use rootcause::prelude::*;
@@ -125,12 +125,16 @@ You can also add failures one at a time, for example to keep the error of each r
 
 ### Use the values in a report
 
-Contexts and attachments keep their original types, so your code can use them to decide what to do. This function gets a delay from an attachment, no matter how much context was added above it:
+Contexts and attachments keep their original types, and each attachment belongs to one context. If several requests failed, this function finds the one that was rate limited, and returns its delay:
 
 ```rust
 use std::time::Duration;
 
-use rootcause::prelude::*;
+use rootcause::{prelude::*, report_collection::ReportCollection};
+
+#[derive(Debug, thiserror::Error)]
+#[error("HTTP status {0}")]
+struct HttpStatus(u16);
 
 #[derive(Debug, derive_more::Display)]
 #[display("retry after {} s", _0.as_secs())]
@@ -139,15 +143,19 @@ struct RetryAfter(Duration);
 fn retry_delay(report: &Report) -> Option<Duration> {
     report
         .iter_reports()
-        .flat_map(|node| node.attachments().iter())
+        .filter(|node| matches!(node.downcast_current_context(), Some(HttpStatus(429))))
+        .flat_map(|node| node.attachments())
         .find_map(|attachment| attachment.downcast_inner::<RetryAfter>())
         .map(|retry_after| retry_after.0)
 }
 
 fn main() {
-    let report: Report = report!("Too many requests")
-        .attach(RetryAfter(Duration::from_secs(30)))
-        .context("Failed to notify the user")
+    let unavailable = report!(HttpStatus(503)).attach(RetryAfter(Duration::from_secs(600)));
+    let rate_limited = report!(HttpStatus(429)).attach(RetryAfter(Duration::from_secs(30)));
+    let report: Report = [unavailable, rate_limited]
+        .into_iter()
+        .collect::<ReportCollection>()
+        .context("Failed to send the messages")
         .into_dynamic();
     assert_eq!(retry_delay(&report), Some(Duration::from_secs(30)));
 }
@@ -238,9 +246,12 @@ These features are in separate crates, to keep the core library lightweight:
 - [`rootcause-tracing`](https://docs.rs/rootcause-tracing) has a hook that adds the current [`tracing`](https://docs.rs/tracing) spans to each report, and a layer that records the fields of the spans.
 - [`rootcause-preformat`](https://docs.rs/rootcause-preformat) creates a copy of a report where all values are formatted as strings. The copy can be sent to other threads, even if the original could not.
 
-[`rootcause-internals`](https://docs.rs/rootcause-internals) has the data structures and most of the unsafe code. You do not need to use it directly.
+[`rootcause-internals`](https://docs.rs/rootcause-internals) has the low-level data structures. You do not need to use it directly.
 
-## Comparison with other libraries
+## Coming from other libraries?
+
+- **anyhow**: `Report` takes the place of `anyhow::Error`, and `report!` takes the place of `anyhow!`. `context` and `bail!` have the same names. See [`anyhow_migration.rs`](examples/anyhow_migration.rs) for how to migrate a program in steps.
+- **error-stack**: `change_context` is called `context`, and `attach` has the same name. Instead of `Report<[C]>`, use a `ReportCollection<C>`.
 
 |                                      | anyhow             | error-stack                     | rootcause                  |
 | ------------------------------------ | ------------------ | ------------------------------- | -------------------------- |
@@ -259,11 +270,11 @@ These features are in separate crates, to keep the core library lightweight:
 
 This compares anyhow 1.0, error-stack 0.8 and rootcause 1.0.
 
-In rootcause, a context and its attachments belong to the same node. For example, if a report contains several failed requests, you can search for the one that was rate limited, and then read the `RetryAfter` attachment from that node.
+In rootcause, a context and its attachments belong to the same node. See [Use the values in a report](#use-the-values-in-a-report) for an example.
 
 rootcause does not implement `Serialize`, because the right format depends on the application. You can read all contexts, attachments and children of a report, and serialize them in the format that you need.
 
-You can use rootcause together with these libraries and with eyre: the `compat-anyhow1`, `compat-error-stack08` and `compat-eyre06` features have [conversions in both directions](https://docs.rs/rootcause/latest/rootcause/compat/).
+You can also use rootcause together with these libraries and with eyre. The `compat-anyhow1`, `compat-error-stack08` and `compat-eyre06` features have [conversions in both directions](https://docs.rs/rootcause/latest/rootcause/compat/).
 
 ## Stability
 
