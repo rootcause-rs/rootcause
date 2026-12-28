@@ -40,7 +40,9 @@ fn options_with_spaces() {
 
         collector.capture_span_for_reports_with_children = true;
         let previous = Hooks::new().report_creation_hook(collector).replace();
-        assert!(previous.is_some());
+        // Free the previous hooks, because Miri reports a leak otherwise.
+        // SAFETY: There is only one test, and it is not creating or formatting a report
+        unsafe { previous.expect("hooks were installed above").reclaim() };
         assert!(has_span(&report!("leaf").context("parent")));
     });
 }
