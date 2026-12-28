@@ -146,6 +146,9 @@ trait StoredHook: 'static + Send + Sync + core::fmt::Debug {
 ///
 /// All methods are optional. A method that you do not implement uses the handler of
 /// the context.
+/// The exception is the [`source`](core::error::Error::source) of an error, which
+/// is only shown if you implement
+/// [`preferred_context_formatting_style`](Self::preferred_context_formatting_style).
 ///
 /// A report that is formatted with `{}` normally calls [`display`](Self::display),
 /// and `{:?}` calls [`debug`](Self::debug). Implement
@@ -232,17 +235,17 @@ pub trait ContextFormatterHook<C>: 'static + Send + Sync {
     /// report is formatted with `{}`, and [`FormattingFunction::Debug`] if it
     /// is formatted with `{:?}`.
     ///
-    /// [`ContextFormattingStyle::new`] does not show the sources. Add
-    /// [`with_follow_source(true)`](ContextFormattingStyle::with_follow_source)
-    /// to keep them. This only works if the handler of the context provides the
-    /// sources, as [`handlers::Error`](crate::handlers::Error) does.
+    /// By default, this uses the style of the handler, but does not show the sources,
+    /// because they could contain details that the hook is supposed to hide. To show
+    /// them, implement this method and return
+    /// [`preferred_context_formatting_style_unhooked`](ReportRef::preferred_context_formatting_style_unhooked).
     ///
     /// # Examples
     ///
-    /// Hiding the sources of an error type:
+    /// Changing the message of an error, but still showing its source:
     ///
     /// ```
-    /// use std::io;
+    /// use std::{fmt, io};
     ///
     /// use rootcause::{
     ///     ReportRef,
@@ -256,34 +259,47 @@ pub trait ContextFormatterHook<C>: 'static + Send + Sync {
     /// #[error("Invalid data")]
     /// struct InvalidData(#[source] io::Error);
     ///
-    /// struct HideSources;
+    /// struct InvalidDataFormatter;
     ///
-    /// impl ContextFormatterHook<InvalidData> for HideSources {
-    ///     fn preferred_context_formatting_style(
+    /// impl ContextFormatterHook<InvalidData> for InvalidDataFormatter {
+    ///     fn display(
     ///         &self,
     ///         _report: ReportRef<'_, InvalidData, Uncloneable, Local>,
+    ///         f: &mut fmt::Formatter<'_>,
+    ///     ) -> fmt::Result {
+    ///         write!(f, "The file is damaged")
+    ///     }
+    ///
+    ///     // Without this, the source would not be shown
+    ///     fn preferred_context_formatting_style(
+    ///         &self,
+    ///         report: ReportRef<'_, InvalidData, Uncloneable, Local>,
     ///         report_formatting_function: FormattingFunction,
     ///     ) -> ContextFormattingStyle {
-    ///         ContextFormattingStyle::new(report_formatting_function)
+    ///         report.preferred_context_formatting_style_unhooked(report_formatting_function)
     ///     }
     /// }
     ///
-    /// let error = InvalidData(io::Error::other("unexpected end of file"));
-    /// let report: Report<InvalidData> = report!(error);
-    /// assert!(report.to_string().contains("unexpected end of file"));
-    ///
     /// Hooks::new()
-    ///     .context_formatter::<InvalidData, _>(HideSources)
+    ///     .context_formatter::<InvalidData, _>(InvalidDataFormatter)
     ///     .install()
     ///     .expect("hooks are already installed");
-    /// assert!(!report.to_string().contains("unexpected end of file"));
+    ///
+    /// let error = InvalidData(io::Error::other("unexpected end of file"));
+    /// let report: Report<InvalidData> = report!(error);
+    /// assert!(report.to_string().contains("● The file is damaged"));
+    /// assert!(report.to_string().contains("unexpected end of file"));
     /// ```
     fn preferred_context_formatting_style(
         &self,
         report: ReportRef<'_, C, Uncloneable, Local>,
         report_formatting_function: FormattingFunction,
     ) -> ContextFormattingStyle {
-        report.preferred_context_formatting_style_unhooked(report_formatting_function)
+        // A hook can be used to hide the details of an error, so the sources are
+        // not shown unless the hook asks for them
+        report
+            .preferred_context_formatting_style_unhooked(report_formatting_function)
+            .with_follow_source(false)
     }
 }
 
