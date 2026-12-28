@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Reports now show the source chain of errors by default, both for contexts implementing `Error` and for errors converted from `anyhow`, `eyre`, `error-stack` and boxed errors. Sources whose message is already included in the message above are skipped. Use a custom `ContextHandler` or `ContextFormatterHook` to change this [#211](https://github.com/rootcause-rs/rootcause/issues/211).
+- Reports now show the source chain of errors by default, both for contexts implementing `Error` and for errors converted from `anyhow`, `eyre`, `error-stack` and boxed errors. Sources whose message is already included in the message above are skipped. Use a custom `ContextHandler` or `ContextFormatterHook` to change this. **If you have a `ContextFormatterHook` that hides details of an error**, also implement `preferred_context_formatting_style` and return `ContextFormattingStyle::new(..)`. Otherwise, the sources are shown below your message [#211](https://github.com/rootcause-rs/rootcause/issues/211).
 - The heading above a source chain is now `Caused by:` [#211](https://github.com/rootcause-rs/rootcause/issues/211).
 - `DefaultReportFormatter` now populates the `AttachmentParent` argument when invoking `AttachmentFormatterHook::display`/`debug` (previously always `None`), exposing the parent report and the attachment's pre-sort index. [#163](https://github.com/rootcause-rs/rootcause/pull/163).
 - `rootcause-backtrace`, `rootcause-tracing` and `rootcause-preformat` no longer require the exact same version of `rootcause`, but accept any semver-compatible version [#209](https://github.com/rootcause-rs/rootcause/issues/209).
@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Width and precision, as in `{report:.3}`, are no longer applied to each line.
   - Reports with opaque or hidden attachments no longer have extra or dangling connectors.
   - `source_chain_separator` is now placed right after the source chain, and `source_chain_omitted_formatting` is now used.
+- Contexts, sources and attachments that start with an empty line, such as a report that is the source of another error, are now shown without the empty line.
+- Backtraces no longer start with a frame of `rootcause-preformat` when you use `context_transform_nested`.
 - `rootcause-preformat` now preserves the source chain of contexts [#211](https://github.com/rootcause-rs/rootcause/issues/211).
 - `rootcause-tracing` now shows span fields that are recorded after the span was created [#213](https://github.com/rootcause-rs/rootcause/issues/213).
 - `rootcause-tracing` no longer panics when a subscriber has more than one `RootcauseLayer` [#213](https://github.com/rootcause-rs/rootcause/issues/213).

@@ -9,6 +9,10 @@
 //! root. It does not apply to errors that are only available through
 //! [`Error::source`](core::error::Error::source).
 //!
+//! Changing the message of an error does not hide its sources, which are shown
+//! below it. If the hook is supposed to hide details, also implement
+//! [`preferred_context_formatting_style`](ContextFormatterHook::preferred_context_formatting_style).
+//!
 //! To change a single context, use [`context_custom`] with a
 //! [handler](crate::handlers) instead. If there is both a handler and a hook, the
 //! hook is used.

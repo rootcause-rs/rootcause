@@ -739,7 +739,10 @@ impl<'a, 'b> DefaultFormatterState<'a, 'b> {
             FormattingFunction::Debug => write!(tmp_value_buffer, "{value:?}")?,
         }
 
-        let mut value_lines = tmp_value_buffer.trim_end().lines().peekable();
+        // The output of a report starts with an empty line, so without this, a
+        // report that is used as a source would have an empty first line
+        let value = tmp_value_buffer.trim_end().trim_start_matches(['\r', '\n']);
+        let mut value_lines = value.lines().peekable();
         while let Some(value_line) = value_lines.next() {
             let is_last = value_lines.peek().is_none();
             let line_formatting = match (is_first, is_last) {
