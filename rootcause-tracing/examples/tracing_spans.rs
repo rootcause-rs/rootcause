@@ -3,8 +3,8 @@
 //! This example demonstrates automatic tracing span capture. When errors occur,
 //! they include the active span context showing which operations were running.
 //!
-//! If you currently use `tracing_subscriber::fmt::init()`, this shows how to
-//! expand that setup to add [`RootcauseLayer`](rootcause_tracing::RootcauseLayer).
+//! To replace `tracing_subscriber::fmt::init()` and still read `RUST_LOG`, see the
+//! crate documentation of `rootcause-tracing`.
 
 use rootcause::{hooks::Hooks, prelude::*};
 use rootcause_tracing::{RootcauseLayer, SpanCollector};
@@ -24,13 +24,13 @@ struct PermissionError;
 #[error("request failed")]
 struct RequestError;
 
-#[instrument(fields(query, table))]
-fn query_database(_query: &str, _table: &str) -> Result<String, Report<DatabaseError>> {
+#[instrument]
+fn query_database(query: &str, table: &str) -> Result<String, Report<DatabaseError>> {
     Err(report!(DatabaseError))?
 }
 
-#[instrument(fields(user_id, role))]
-fn check_user_permission(_user_id: u64, _role: &str) -> Result<(), Report<PermissionError>> {
+#[instrument]
+fn check_user_permission(user_id: u64, role: &str) -> Result<(), Report<PermissionError>> {
     query_database("SELECT permissions FROM users WHERE id = ?", "users")
         .attach("Failed to fetch user permissions")
         .context(PermissionError)?;
@@ -38,8 +38,8 @@ fn check_user_permission(_user_id: u64, _role: &str) -> Result<(), Report<Permis
     Ok(())
 }
 
-#[instrument(fields(request_id, endpoint))]
-fn handle_api_request(_request_id: &str, _endpoint: &str) -> Result<(), Report<RequestError>> {
+#[instrument]
+fn handle_api_request(request_id: &str, endpoint: &str) -> Result<(), Report<RequestError>> {
     check_user_permission(12345, "admin")
         .attach("User lacks required permissions")
         .context(RequestError)?;
@@ -49,7 +49,6 @@ fn handle_api_request(_request_id: &str, _endpoint: &str) -> Result<(), Report<R
 
 fn main() {
     // Set up tracing subscriber with RootcauseLayer
-    // This replaces `tracing_subscriber::fmt::init()` to add span capture
     let subscriber = Registry::default()
         .with(RootcauseLayer)
         .with(tracing_subscriber::fmt::layer());

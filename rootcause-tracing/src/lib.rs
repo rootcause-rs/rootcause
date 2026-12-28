@@ -11,77 +11,148 @@
 #![cfg_attr(nightly_extra_checks, feature(rustdoc_missing_doc_code_examples))]
 #![cfg_attr(nightly_extra_checks, deny(rustdoc::missing_doc_code_examples))]
 
-//! Tracing span capture for rootcause error reports.
+//! Adds [`tracing`] spans to [`rootcause`] reports.
 //!
-//! This crate automatically captures tracing span context when errors occur,
-//! helping you understand which operation was being performed.
+//! The spans show what the program was doing when an error happened, and with
+//! which values. This is especially useful in async code, where a backtrace
+//! mostly contains functions of the runtime.
 //!
-//! # How It Works
+//! # Adding the spans to every report
 //!
-//! You add [`RootcauseLayer`] to your tracing subscriber alongside your
-//! existing layers (formatting, filtering, log forwarding, etc.). While your
-//! other layers do their work, [`RootcauseLayer`] quietly captures span field
-//! values in the background for use in error reports.
+//! This crate has two parts:
 //!
-//! # Quick Start
+//! - [`RootcauseLayer`] records the values of the fields of each span. It is
+//!   always needed.
+//! - [`SpanCollector`] is a hook that adds the current spans to every report.
+//!   You can also [add them to single
+//!   reports](#adding-the-spans-to-a-single-report) instead.
 //!
 //! ```
-//! use rootcause::hooks::Hooks;
+//! use rootcause::{hooks::Hooks, prelude::*};
 //! use rootcause_tracing::{RootcauseLayer, SpanCollector};
-//! use tracing_subscriber::{Registry, layer::SubscriberExt};
+//! use tracing_subscriber::layer::SubscriberExt;
 //!
-//! // 1. Set up tracing with RootcauseLayer (required)
-//! let subscriber = Registry::default()
-//!     .with(RootcauseLayer) // Captures span field values for error reports
-//!     .with(tracing_subscriber::fmt::layer()); // Your normal console output
-//! tracing::subscriber::set_global_default(subscriber).expect("failed to set subscriber");
-//!
-//! // 2. Install hook to capture spans for all errors (optional)
-//! Hooks::new()
-//!     .report_creation_hook(SpanCollector::new())
-//!     .install()
-//!     .expect("failed to install hooks");
-//!
-//! // 3. Use normally - spans are captured automatically
-//! #[tracing::instrument(fields(user_id = 42))]
-//! fn example() -> rootcause::Report {
-//!     rootcause::report!("something went wrong")
+//! #[tracing::instrument]
+//! fn charge(amount: u32) -> Result<(), Report> {
+//!     Err(report!("The card was declined"))
 //! }
-//! println!("{}", example());
+//!
+//! #[tracing::instrument]
+//! fn checkout(user_id: u32) -> Result<(), Report> {
+//!     charge(30).context("Failed to place the order")?;
+//!     Ok(())
+//! }
+//!
+//! fn main() {
+//!     let subscriber = tracing_subscriber::fmt().finish().with(RootcauseLayer);
+//!     tracing::subscriber::set_global_default(subscriber).expect("a subscriber is already set");
+//!
+//!     Hooks::new()
+//!         .report_creation_hook(SpanCollector::new())
+//!         .install()
+//!         .expect("hooks are already installed");
+//!
+//!     if let Err(report) = checkout(42) {
+//!         eprintln!("{report}");
+//! #         let output = report.to_string();
+//! #         assert!(output.contains("charge{amount=30}"));
+//! #         assert_eq!(output.matches("checkout{user_id=42}").count(), 2);
+//!     }
+//! }
 //! ```
 //!
-//! Output:
+//! This prints:
+//!
 //! ```text
-//!  ● something went wrong
-//!  ├ src/main.rs:10
-//!  ╰ Tracing spans
-//!    │ example{user_id=42}
+//!  ● Failed to place the order
+//!  ├ src/main.rs:12
+//!  ├ Tracing spans:
+//!  │ │ checkout{user_id=42}
+//!  │ ╰─
+//!  │
+//!  ● The card was declined
+//!  ├ src/main.rs:7
+//!  ╰ Tracing spans:
+//!    │ charge{amount=30}
+//!    │ checkout{user_id=42}
 //!    ╰─
 //! ```
 //!
-//! ## Manual Attachment
+//! The innermost span comes first.
 //!
-//! To attach spans selectively instead of automatically:
+//! # Adding the layer to your subscriber
+//!
+//! If you build your subscriber from layers, add [`RootcauseLayer`] as another
+//! one. If you use `tracing_subscriber::fmt::init()`, replace it with this,
+//! which still reads `RUST_LOG`, and still shows the messages of the `log`
+//! crate. It needs the `env-filter` feature of `tracing-subscriber`:
 //!
 //! ```
-//! use rootcause::{Report, report};
+//! use rootcause_tracing::RootcauseLayer;
+//! use tracing_subscriber::{
+//!     EnvFilter, Layer, filter::LevelFilter, layer::SubscriberExt, util::SubscriberInitExt,
+//! };
+//!
+//! let filter = EnvFilter::builder()
+//!     .with_default_directive(LevelFilter::INFO.into())
+//!     .from_env_lossy();
+//! tracing_subscriber::registry()
+//!     .with(tracing_subscriber::fmt::layer().with_filter(filter))
+//!     .with(RootcauseLayer)
+//!     .init();
+//! ```
+//!
+//! If `RUST_LOG` is not set, this shows messages up to the level `INFO`.
+//!
+//! In this example, the filter only applies to the log output. If you add a
+//! filter to the whole subscriber, or use `tracing_subscriber::fmt()`, the
+//! spans that it disables are also missing from the reports.
+//!
+//! # Missing spans or values
+//!
+//! A report only contains the spans that were entered when it was created. Use
+//! `#[tracing::instrument]`, or enter the span yourself.
+//!
+//! The subscriber has to be based on [`Registry`], as in both of the examples
+//! above. If the layer is missing, the report shows the names of the spans, and
+//! the message "Span values missing. Was the RootcauseLayer installed
+//! correctly?" instead of the values.
+//!
+//! # How long spans stay open
+//!
+//! A report keeps its spans open until it is dropped. Layers that measure or
+//! export spans then see them end later. If you store reports for a long time,
+//! use [`rootcause-preformat`] to replace the spans with text.
+//!
+//! [`rootcause-preformat`]: https://docs.rs/rootcause-preformat
+//!
+//! # Adding the spans to a single report
+//!
+//! Call [`attach_span`](SpanExt::attach_span) inside the span. If you call it
+//! on the `Result` of an instrumented function, the span of that function has
+//! already ended, and is not included:
+//!
+//! ```
+//! # use tracing_subscriber::layer::SubscriberExt;
+//! # tracing::subscriber::set_global_default(
+//! #     tracing_subscriber::Registry::default().with(rootcause_tracing::RootcauseLayer),
+//! # ).unwrap();
+//! use rootcause::prelude::*;
 //! use rootcause_tracing::SpanExt;
 //!
 //! #[tracing::instrument]
-//! fn operation() -> Result<(), Report> {
-//!     Err(report!("operation failed"))
+//! fn charge(amount: u32) -> Result<(), Report> {
+//!     Err(report!("The card was declined").attach_span())
 //! }
-//!
-//! let result = operation().attach_span();
+//! # assert!(charge(30).unwrap_err().to_string().contains("charge{amount=30}"));
 //! ```
 //!
-//! **Note:** [`RootcauseLayer`] must be in your subscriber setup either way.
+//! # Environment variables
 //!
-//! # Environment Variables
-//!
-//! - `ROOTCAUSE_TRACING` - Comma-separated options:
-//!   - `leafs` - Only capture tracing spans for leaf errors (errors without
-//!     children)
+//! If `ROOTCAUSE_TRACING=leafs` is set, [`SpanCollector::new`] only adds the
+//! spans to reports without children. The variable is read once, when the first
+//! collector is created. To choose this in code, change
+//! [`capture_span_for_reports_with_children`](SpanCollector::capture_span_for_reports_with_children).
 
 use std::{fmt, sync::OnceLock};
 
@@ -104,18 +175,12 @@ use tracing_subscriber::{
     registry::{LookupSpan, SpanRef},
 };
 
-/// Handler for formatting [`Span`] attachments.
+/// The handler for [`Span`] attachments.
 ///
-/// # Examples
-///
-/// ```
-/// use rootcause::report_attachment::ReportAttachment;
-/// use rootcause_tracing::SpanHandler;
-/// use tracing::Span;
-///
-/// let span = Span::current();
-/// let _ = ReportAttachment::new_sendsync_custom::<SpanHandler>(span);
-/// ```
+/// It shows the span and all of its parents. The values are read when the
+/// report is formatted, so they include values that were recorded after the
+/// error happened.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Copy, Clone)]
 pub struct SpanHandler;
 
@@ -227,25 +292,11 @@ fn display_span(
     write!(formatter, "}}")
 }
 
-/// A tracing layer that captures span field values for error reports.
+/// A layer that records the values of the fields of each span.
 ///
-/// **Required for rootcause-tracing.** Add this to your subscriber alongside
-/// your other layers (formatting, filtering, log forwarding, etc.). It runs in
-/// the background, capturing span field values without affecting your other
-/// layers.
-///
-/// # Examples
-///
-/// ```
-/// use rootcause_tracing::RootcauseLayer;
-/// use tracing_subscriber::{Registry, layer::SubscriberExt};
-///
-/// let subscriber = Registry::default()
-///     .with(RootcauseLayer) // Captures span data for error reports
-///     .with(tracing_subscriber::fmt::layer()); // Example: console output
-///
-/// tracing::subscriber::set_global_default(subscriber).expect("failed to set subscriber");
-/// ```
+/// It does not affect other layers. See the [crate
+/// documentation](self#adding-the-layer-to-your-subscriber) for how to add it.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Copy, Clone, Debug, Default)]
 pub struct RootcauseLayer;
 
@@ -287,47 +338,18 @@ where
     }
 }
 
-/// Attachment collector for capturing tracing spans.
+/// A report creation hook that adds the current [`Span`] to each report.
 ///
-/// When registered as a report creation hook, this collector automatically
-/// captures the current tracing span and attaches it as a [`Span`] attachment.
-///
-/// # Examples
-///
-/// Basic usage with default settings:
-///
-/// ```
-/// use rootcause::hooks::Hooks;
-/// use rootcause_tracing::SpanCollector;
-///
-/// Hooks::new()
-///     .report_creation_hook(SpanCollector::new())
-///     .install()
-///     .expect("failed to install hooks");
-/// ```
-///
-/// Custom configuration:
-///
-/// ```
-/// use rootcause::hooks::Hooks;
-/// use rootcause_tracing::SpanCollector;
-///
-/// let mut collector = SpanCollector::new();
-/// collector.capture_span_for_reports_with_children = true;
-///
-/// Hooks::new()
-///     .report_creation_hook(collector)
-///     .install()
-///     .expect("failed to install hooks");
-/// ```
+/// It does nothing if there is no current span. See the [crate
+/// documentation](self) for how to install it.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Copy, Clone)]
 #[non_exhaustive]
 pub struct SpanCollector {
-    /// Whether to capture spans for all reports or only leaf reports (those
-    /// without children).
+    /// Whether to add the spans to reports that have children.
     ///
-    /// When `true`, all reports get span attachments. When `false`, only leaf
-    /// reports do.
+    /// If this is `false`, only the original error has the spans, and not the
+    /// contexts that are added to it later.
     pub capture_span_for_reports_with_children: bool,
 }
 
@@ -357,28 +379,11 @@ impl RootcauseTracingEnvOptions {
 }
 
 impl SpanCollector {
-    /// Creates a new [`SpanCollector`] with default settings.
+    /// Creates a collector that adds the spans to all reports.
     ///
-    /// Configuration is controlled by environment variables.
-    ///
-    /// # Environment Variables
-    ///
-    /// - `ROOTCAUSE_TRACING` - Comma-separated options:
-    ///   - `leafs` - Only capture tracing spans for leaf errors (errors without
-    ///     children)
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::hooks::Hooks;
-    /// use rootcause_tracing::SpanCollector;
-    ///
-    /// // Respects ROOTCAUSE_TRACING environment variable
-    /// Hooks::new()
-    ///     .report_creation_hook(SpanCollector::new())
-    ///     .install()
-    ///     .expect("failed to install hooks");
-    /// ```
+    /// This can be changed with an [environment
+    /// variable](self#environment-variables).
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn new() -> Self {
         let env_options = RootcauseTracingEnvOptions::get();
         let capture_span_for_reports_with_children = !env_options.span_leafs_only;
@@ -421,52 +426,15 @@ impl ReportCreationHook for SpanCollector {
     }
 }
 
-/// Extension trait for attaching tracing spans to reports.
-///
-/// This trait provides methods to easily attach the current tracing span
-/// to a report or to the error contained within a `Result`.
-///
-/// # Examples
-///
-/// Attach tracing span to a report:
-///
-/// ```
-/// use rootcause::report;
-/// use rootcause_tracing::SpanExt;
-///
-/// #[tracing::instrument]
-/// fn example() {
-///     let report = report!("An error occurred").attach_span();
-/// }
-/// ```
-///
-/// Attach tracing span to a `Result`:
-///
-/// ```
-/// use rootcause::{Report, report};
-/// use rootcause_tracing::SpanExt;
-///
-/// #[tracing::instrument]
-/// fn might_fail() -> Result<(), Report> {
-///     Err(report!("operation failed").into_dynamic())
-/// }
-///
-/// let result = might_fail().attach_span();
-/// ```
+/// Adds the current [`Span`] to a report, or to the report in a `Result`.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub trait SpanExt: Sized {
-    /// Attaches the current tracing span to the report.
+    /// Attaches the current span, which includes its parents.
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::report;
-    /// use rootcause_tracing::SpanExt;
-    ///
-    /// #[tracing::instrument]
-    /// fn example() {
-    ///     let report = report!("error").attach_span();
-    /// }
-    /// ```
+    /// It does nothing if there is no current span. See the [crate
+    /// documentation](self#adding-the-spans-to-a-single-report) for an example,
+    /// and for where to call this.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     fn attach_span(self) -> Self;
 }
 
@@ -494,3 +462,8 @@ where
         }
     }
 }
+
+/// Compiles and runs the examples in the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

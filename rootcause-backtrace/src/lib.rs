@@ -11,127 +11,134 @@
 #![cfg_attr(nightly_extra_checks, feature(rustdoc_missing_doc_code_examples))]
 #![cfg_attr(nightly_extra_checks, deny(rustdoc::missing_doc_code_examples))]
 
-//! Stack backtrace attachment collector for rootcause error reports.
+//! Backtraces for [`rootcause`] reports.
 //!
-//! This crate provides functionality to automatically capture and attach stack
-//! backtraces to error reports. This is useful for debugging to see the call
-//! stack that led to an error.
+//! By default, a report only contains the source location where each part of it
+//! was created. This crate can also add a backtrace, which shows the calls that
+//! led there.
 //!
-//! # Quick Start
+//! # Adding a backtrace to every report
 //!
-//! ## Using Hooks (Automatic for All Errors)
-//!
-//! Register a backtrace collector as a hook to automatically capture backtraces
-//! for all errors:
+//! Install a [`BacktraceCollector`] at the start of `main`. Each
+//! `.context(...)` creates a new report, so it also gets its own backtrace:
 //!
 //! ```
-//! use rootcause::hooks::Hooks;
+//! use rootcause::{hooks::Hooks, prelude::*};
 //! use rootcause_backtrace::BacktraceCollector;
 //!
-//! // Capture backtraces for all errors
-//! Hooks::new()
-//!     .report_creation_hook(BacktraceCollector::new_from_env())
-//!     .install()
-//!     .expect("failed to install hooks");
-//!
-//! // Now all errors automatically get backtraces!
-//! fn example() -> rootcause::Report {
-//!     rootcause::report!("something went wrong")
+//! fn load_theme() -> Result<(), Report> {
+//!     Err(report!("Unknown color"))
 //! }
-//! println!("{}", example().context("additional context"));
+//!
+//! fn main() {
+//!     Hooks::new()
+//!         .report_creation_hook(BacktraceCollector::new_from_env())
+//!         .install()
+//!         .expect("hooks are already installed");
+//!
+//!     if let Err(report) = load_theme() {
+//!         eprintln!("{report}");
+//! #         assert_eq!(report.attachments().len(), 2);
+//!     }
+//! }
 //! ```
 //!
-//! This will print a backtrace similar to the following:
+//! This prints:
+//!
 //! ```text
-//!  ● additional context
-//!  ├ src/main.rs:12
-//!  ├ Backtrace
-//!  │ │ main - /build/src/main.rs:12
-//!  │ │ note: 39 frame(s) omitted. For a complete backtrace, set RUST_BACKTRACE=full.
-//!  │ ╰─
-//!  │
-//!  ● something went wrong
-//!  ├ src/main.rs:10
+//!  ● Unknown color
+//!  ├ src/main.rs:5
 //!  ╰ Backtrace
-//!    │ example - /build/src/main.rs:10
-//!    │ main    - /build/src/main.rs:12
-//!    │ note: 40 frame(s) omitted. For a complete backtrace, set RUST_BACKTRACE=full.
+//!    │ load_theme - /home/alice/my-app/src/main.rs:5
+//!    │ main       - /home/alice/my-app/src/main.rs:14
+//!    │ note: 27 frame(s) omitted. For a complete backtrace, set RUST_BACKTRACE=full.
 //!    ╰─
 //! ```
 //!
-//! ## Manual Attachment (Per-Error)
+//! Capturing a backtrace takes time, even if the report is never printed. If
+//! your program creates many reports, set
+//! [`capture_backtrace_for_reports_with_children`](BacktraceCollector::capture_backtrace_for_reports_with_children)
+//! to `false`. Only the original error then has a backtrace, and not the
+//! contexts that are added to it. You can also add backtraces only to single
+//! reports.
 //!
-//! Attach backtraces to specific errors using the extension trait:
+//! # Adding a backtrace to a single report
+//!
+//! Call [`attach_backtrace`](BacktraceExt::attach_backtrace) where the error
+//! happens. If you call it on the `Result` of a function, that function has
+//! already returned, and is not in the backtrace:
 //!
 //! ```
-//! use std::io;
-//!
-//! use rootcause::{Report, report};
+//! use rootcause::prelude::*;
 //! use rootcause_backtrace::BacktraceExt;
 //!
-//! fn operation() -> Result<(), Report> {
-//!     Err(report!("operation failed"))
+//! fn load_theme() -> Result<(), Report> {
+//!     Err(report!("Unknown color").attach_backtrace())
 //! }
-//!
-//! // Attach backtrace to the error in the Result
-//! let result = operation().attach_backtrace();
+//! # assert_eq!(load_theme().unwrap_err().attachments().len(), 2);
 //! ```
 //!
-//! # Environment Variables
+//! # Environment variables
 //!
-//! - `RUST_BACKTRACE=0` - Turns off [`BacktraceCollector::new_from_env`]
-//! - `RUST_BACKTRACE=full` - Disables filtering and shows full paths
-//! - `ROOTCAUSE_BACKTRACE` - Comma-separated options:
-//!   - `leafs` - Only capture backtraces for leaf errors (errors without
-//!     children)
-//!   - `full_paths` - Show full file paths in backtraces
+//! These variables are read once, when the first backtrace or collector is
+//! created:
 //!
-//! # Path privacy
+//! | Variable                         | Effect                                                              |
+//! | -------------------------------- | ------------------------------------------------------------------- |
+//! | `RUST_BACKTRACE=0`               | Turns off the hook from [`BacktraceCollector::new_from_env`]        |
+//! | `RUST_BACKTRACE=full`            | Shows all frames that have debug information, with full paths       |
+//! | `ROOTCAUSE_BACKTRACE=leafs`      | The hook only captures backtraces for reports without children      |
+//! | `ROOTCAUSE_BACKTRACE=full_paths` | Shows full paths                                                    |
 //!
-//! By default, backtrace paths are shortened paths for improved readability,
-//! but this may still expose private file system structure when a path is not
-//! recognized as belonging to a known prefix (e.g., RUST_SRC).
+//! You can combine the options of `ROOTCAUSE_BACKTRACE` with a comma. If no
+//! variable is set, backtraces are captured. This is different from the
+//! standard library. An explicit call to `attach_backtrace` always captures a
+//! backtrace.
 //!
-//! If exposing private file system paths is a concern, then we recommend using
-//! the `--remap-path-prefix` option of `rustc` to remap source paths to
-//! generic placeholders.
+//! # Release builds
 //!
-//! A good default way to handle this is to set the following environment
-//! variables when building your application for release:
+//! By default, a release build does not contain the information that a
+//! backtrace needs, and the reports then have no backtrace at all. Add this to
+//! your `Cargo.toml`:
+//!
+//! ```toml
+//! [profile.release]
+//! strip = false
+//! debug = "line-tables-only"
+//! ```
+//!
+//! # Private paths
+//!
+//! The paths in a backtrace can contain private information, such as your user
+//! name. Only the paths of the standard library and of dependencies from a
+//! registry such as crates.io are shortened, and not if full paths are enabled.
+//! The paths of your own code, and of git and path dependencies, are shown in
+//! full. To replace the private parts of all paths, set this variable when you
+//! build, in the root directory of your project:
 //!
 //! ```sh
 //! export RUSTFLAGS="--remap-path-prefix=$HOME=/home/user --remap-path-prefix=$PWD=/build"
 //! ```
 //!
-//! # Debugging symbols in release builds
+//! # Choosing the frames
 //!
-//! To ensure that backtraces contain useful symbol and source location
-//! information in release builds, make sure to enable debug symbols in your
-//! `Cargo.toml`:
-//!
-//! ```toml
-//! [profile.release]
-//! strip = false
-//! # You can also set this to "line-tables-only" for smaller binaries
-//! debug = true
-//! ```
-//!
-//! # Filtering
-//!
-//! Control which frames appear in backtraces:
+//! By default, a backtrace has at most 20 entries. Several consecutive frames of
+//! the standard library or of tokio are replaced with a note, but a single one
+//! between other frames is still shown. Use a [`BacktraceFilter`] to change this:
 //!
 //! ```
-//! use rootcause_backtrace::{BacktraceCollector, BacktraceFilter};
-//!
-//! let mut filter = BacktraceFilter::DEFAULT;
-//! filter.skipped_middle_crates = &["tokio"]; // Skip tokio frames in middle
-//! filter.skipped_final_crates = &["std"]; // Skip std frames at end
-//! filter.max_entry_count = 15; // Limit to 15 frames
+//! use rootcause_backtrace::BacktraceCollector;
 //!
 //! let mut collector = BacktraceCollector::new_from_env();
-//! collector.filter = filter;
-//! collector.capture_backtrace_for_reports_with_children = false; // Only leaf errors
+//! // Keep all frames if `RUST_BACKTRACE=full` is set
+//! if std::env::var_os("RUST_BACKTRACE").is_none_or(|value| value != "full") {
+//!     collector.filter.max_entry_count = 50;
+//!     collector.filter.skipped_middle_crates = &["std", "core", "alloc", "tokio", "hyper"];
+//! }
 //! ```
+//!
+//! This only changes the hook. For a single report, use
+//! [`attach_backtrace_with_filter`](BacktraceExt::attach_backtrace_with_filter).
 
 use std::{borrow::Cow, fmt, panic::Location, sync::OnceLock};
 
@@ -147,77 +154,25 @@ use rootcause::{
     report_attachment::ReportAttachment,
 };
 
-/// Stack backtrace information.
+/// A captured backtrace.
 ///
-/// Contains a collection of stack frames representing the call stack
-/// at the point where a report was created.
-///
-/// # Examples
-///
-/// Capture a backtrace manually:
-///
-/// ```
-/// use rootcause_backtrace::{Backtrace, BacktraceFilter};
-///
-/// let backtrace = Backtrace::capture(&BacktraceFilter::DEFAULT);
-/// if let Some(bt) = backtrace {
-///     println!("Captured {} frames", bt.entries.len());
-/// }
-/// ```
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub struct Backtrace {
-    /// The entries in the backtrace, ordered from most recent to oldest.
-    pub entries: Vec<BacktraceEntry>,
-    /// Total number of frames that were omitted due to filtering.
-    pub total_omitted_frames: usize,
-}
-
-/// A single entry in a stack backtrace.
+/// You can find it in a report like any other attachment. This is useful to
+/// process the frames yourself, for example to send them to an error tracking
+/// service.
 ///
 /// # Examples
 ///
 /// ```
-/// use rootcause_backtrace::{Backtrace, BacktraceEntry, BacktraceFilter};
+/// use rootcause::prelude::*;
+/// use rootcause_backtrace::{Backtrace, BacktraceEntry, BacktraceExt};
 ///
-/// if let Some(bt) = Backtrace::capture(&BacktraceFilter::DEFAULT) {
-///     for entry in &bt.entries {
-///         match entry {
-///             BacktraceEntry::Frame(_) => { /* a real call */ }
-///             BacktraceEntry::OmittedFrames { count, skipped_crate } => {
-///                 println!("Omitted {count} frames from {skipped_crate}");
-///             }
-///             _ => {}
-///         }
-///     }
-/// }
-/// ```
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub enum BacktraceEntry {
-    /// A normal stack frame.
-    Frame(Frame),
-    /// A group of omitted frames from a specific crate.
-    OmittedFrames {
-        /// Number of omitted frames.
-        count: usize,
-        /// The name of the crate whose frames were omitted.
-        skipped_crate: &'static str,
-    },
-}
-
-/// A single stack frame in a backtrace.
-///
-/// Represents one function call in the call stack, including symbol information
-/// and source location if available.
-///
-/// # Examples
-///
-/// ```
-/// use rootcause_backtrace::{Backtrace, BacktraceEntry, BacktraceFilter};
-///
-/// if let Some(bt) = Backtrace::capture(&BacktraceFilter::DEFAULT) {
-///     for entry in &bt.entries {
+/// let report: Report = report!("Unknown color").attach_backtrace();
+/// let backtrace: Option<&Backtrace> = report
+///     .attachments()
+///     .iter()
+///     .find_map(|attachment| attachment.downcast_inner());
+/// if let Some(backtrace) = backtrace {
+///     for entry in &backtrace.entries {
 ///         if let BacktraceEntry::Frame(frame) = entry {
 ///             println!("{}", frame.sym_demangled);
 ///         }
@@ -226,74 +181,68 @@ pub enum BacktraceEntry {
 /// ```
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+pub struct Backtrace {
+    /// The entries, starting with the most recent call.
+    pub entries: Vec<BacktraceEntry>,
+    /// The number of frames that the filter left out.
+    pub total_omitted_frames: usize,
+}
+
+/// An entry of a [`Backtrace`].
+///
+/// See [`Backtrace`] for an example.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum BacktraceEntry {
+    /// A function call.
+    Frame(Frame),
+    /// Several consecutive calls in the same crate, which the filter left out.
+    OmittedFrames {
+        /// The number of calls.
+        count: usize,
+        /// The name of the crate.
+        skipped_crate: &'static str,
+    },
+}
+
+/// A function call in a [`Backtrace`].
+///
+/// See [`Backtrace`] for an example.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
+#[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Frame {
-    /// The demangled symbol name for this frame.
+    /// The name of the function, including its path.
     pub sym_demangled: String,
-    /// File path information for this frame, if available.
+    /// The path of the source file, if it is known.
     pub frame_path: Option<FramePath>,
-    /// Line number in the source file, if available.
+    /// The line number, if it is known.
     pub lineno: Option<u32>,
 }
 
-/// File path information for a stack frame.
-///
-/// Contains the raw path and processed components for better display
-/// formatting.
-///
-/// # Examples
-///
-/// ```
-/// use rootcause_backtrace::{Backtrace, BacktraceEntry, BacktraceFilter};
-///
-/// if let Some(bt) = Backtrace::capture(&BacktraceFilter::DEFAULT) {
-///     for entry in &bt.entries {
-///         if let BacktraceEntry::Frame(frame) = entry {
-///             if let Some(path) = &frame.frame_path {
-///                 println!("{}", path.raw_path);
-///             }
-///         }
-///     }
-/// }
-/// ```
+/// The path of the source file of a [`Frame`].
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct FramePath {
-    /// The raw file path from the debug information.
+    /// The path as it is stored in the debug information.
     pub raw_path: String,
-    /// The crate name if detected from the path.
+    /// The name of the crate, if it is part of the path.
     pub crate_name: Option<Cow<'static, str>>,
-    /// Common path prefix information for shortening display.
+    /// The path, split into a known prefix and the rest. This is `None` if the
+    /// prefix is not known, which is normally the case for your own code.
     pub split_path: Option<FramePrefix>,
 }
 
-/// A common prefix for a frame path.
+/// A path that is split into a known prefix and the rest.
 ///
-/// This struct represents a decomposed file path where a known prefix
-/// has been identified and separated from the rest of the path.
-///
-/// # Examples
-///
-/// ```
-/// use rootcause_backtrace::{Backtrace, BacktraceEntry, BacktraceFilter};
-///
-/// if let Some(bt) = Backtrace::capture(&BacktraceFilter::DEFAULT) {
-///     for entry in &bt.entries {
-///         if let BacktraceEntry::Frame(frame) = entry {
-///             if let Some(prefix) = frame
-///                 .frame_path
-///                 .as_ref()
-///                 .and_then(|p| p.split_path.as_ref())
-///             {
-///                 println!("[{}] {}", prefix.prefix_kind, prefix.suffix);
-///             }
-///         }
-///     }
-/// }
-/// ```
+/// The output only shows the suffix, unless full paths are enabled.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct FramePrefix {
-    /// The kind of prefix used to identify this prefix.
+    /// Which kind of path this is.
     ///
     /// Examples: `"RUST_SRC"` for Rust standard library paths,
     /// `"CARGO"` for Cargo registry crate paths,
@@ -301,8 +250,7 @@ pub struct FramePrefix {
     pub prefix_kind: &'static str,
     /// The full prefix path that was removed from the original path.
     ///
-    /// Example: `"/home/user/.cargo/registry/src/index.crates.
-    /// io-1949cf8c6b5b557f"`
+    /// Example: `"/home/user/.cargo/registry/src/example.com-1949cf8c6b5b557f"`
     pub prefix: String,
     /// The remaining path after the prefix was removed.
     ///
@@ -310,22 +258,10 @@ pub struct FramePrefix {
     pub suffix: String,
 }
 
-/// Handler for formatting [`Backtrace`] attachments.
+/// The handler for [`Backtrace`] attachments.
 ///
-/// The const generic `SHOW_FULL_PATH` controls whether file paths are shown
-/// in full or with common prefixes shortened.
-///
-/// # Examples
-///
-/// ```
-/// use rootcause::report_attachment::ReportAttachment;
-/// use rootcause_backtrace::{Backtrace, BacktraceFilter, BacktraceHandler};
-///
-/// if let Some(backtrace) = Backtrace::capture(&BacktraceFilter::DEFAULT) {
-///     // SHOW_FULL_PATH = false: shortened paths
-///     let _ = ReportAttachment::new_sendsync_custom::<BacktraceHandler<false>>(backtrace);
-/// }
-/// ```
+/// If `SHOW_FULL_PATH` is `false`, known prefixes of the paths are left out.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Copy, Clone)]
 pub struct BacktraceHandler<const SHOW_FULL_PATH: bool>;
 
@@ -463,110 +399,63 @@ impl<const SHOW_FULL_PATH: bool> AttachmentHandler<Backtrace> for BacktraceHandl
     }
 }
 
-/// Attachment collector for capturing stack backtraces.
+/// A report creation hook that adds a [`Backtrace`] to each report.
 ///
-/// When registered as a report creation hook, this collector automatically
-/// captures the current stack backtrace and attaches it as a [`Backtrace`]
-/// attachment.
-///
-/// # Examples
-///
-/// Basic usage with default settings:
-///
-/// ```
-/// use rootcause::hooks::Hooks;
-/// use rootcause_backtrace::BacktraceCollector;
-///
-/// Hooks::new()
-///     .report_creation_hook(BacktraceCollector::new_from_env())
-///     .install()
-///     .expect("failed to install hooks");
-/// ```
-///
-/// Custom configuration:
-///
-/// ```
-/// use rootcause::hooks::Hooks;
-/// use rootcause_backtrace::{BacktraceCollector, BacktraceFilter};
-///
-/// let mut filter = BacktraceFilter::DEFAULT;
-/// filter.max_entry_count = 30;
-/// filter.show_full_path = true;
-///
-/// let mut collector = BacktraceCollector::new_from_env();
-/// collector.filter = filter;
-/// collector.capture_backtrace_for_reports_with_children = true;
-///
-/// Hooks::new()
-///     .report_creation_hook(collector)
-///     .install()
-///     .expect("failed to install hooks");
-/// ```
+/// See the [crate documentation](self) for how to install it.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Copy, Clone)]
 #[non_exhaustive]
 pub struct BacktraceCollector {
     /// Whether to capture backtraces.
     ///
     /// [`BacktraceCollector::new_from_env`] sets this to `false` if
-    /// `RUST_BACKTRACE=0` is set.
+    /// `RUST_BACKTRACE=0` is set. It has no effect on
+    /// [`attach_backtrace`](BacktraceExt::attach_backtrace).
     pub enabled: bool,
 
-    /// Configuration for filtering and formatting backtrace frames.
+    /// Which frames are included.
     pub filter: BacktraceFilter,
 
-    /// If set to true, a backtrace is captured for every report creation,
-    /// including reports that have child reports (i.e., reports created with
-    /// existing children). If set to false, a backtrace is captured only
-    /// for reports created without any children. Reports created without
-    /// children always receive a backtrace regardless of this setting.
+    /// Whether to capture a backtrace for reports that have children.
+    ///
+    /// If this is `false`, only the original error has a backtrace, and not the
+    /// contexts that are added to it later.
     pub capture_backtrace_for_reports_with_children: bool,
 }
 
-/// Configuration for filtering frames from certain crates in a backtrace.
+/// Decides which frames a [`Backtrace`] includes.
 ///
-/// # Examples
+/// The type is `#[non_exhaustive]`, so start from [`BacktraceFilter::DEFAULT`]
+/// and change its fields. See the [crate documentation](self) for an example.
 ///
-/// Use default filtering:
-///
-/// ```
-/// use rootcause_backtrace::BacktraceFilter;
-///
-/// let filter = BacktraceFilter::DEFAULT;
-/// ```
-///
-/// Custom filtering to focus on application code:
-///
-/// ```
-/// use rootcause_backtrace::BacktraceFilter;
-///
-/// let mut filter = BacktraceFilter::DEFAULT;
-/// // Hide framework frames in the middle
-/// filter.skipped_middle_crates = &["tokio", "hyper", "tower"];
-/// // Hide runtime frames at the end
-/// filter.skipped_final_crates = &["std", "tokio"];
-/// // Show only the most relevant 10 frames
-/// filter.max_entry_count = 10;
-/// ```
+/// The crates are recognized by the path of their source files. This works for
+/// the standard library, for dependencies from a registry such as crates.io,
+/// and for rootcause itself.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
 pub struct BacktraceFilter {
-    /// Set of crate names whose frames should be hidden when they appear
-    /// at the beginning of a backtrace.
+    /// Leaves out the most recent calls, as long as they are in one of these
+    /// crates.
+    ///
+    /// This removes the calls that capture the backtrace and create the report.
     pub skipped_initial_crates: &'static [&'static str],
-    /// Set of crate names whose frames should be hidden when they appear
-    /// in the middle of a backtrace.
+    /// Replaces several consecutive calls in one of these crates with a note.
+    ///
+    /// A single call is still shown.
     pub skipped_middle_crates: &'static [&'static str],
-    /// Set of crate names whose frames should be hidden when they appear
-    /// at the end of a backtrace.
+    /// Leaves out the oldest calls, as long as they are in one of these crates.
+    ///
+    /// This removes the calls that start the program or thread.
     pub skipped_final_crates: &'static [&'static str],
-    /// Maximum number of entries to include in the backtrace.
+    /// The maximum number of entries. The most recent calls are kept.
     pub max_entry_count: usize,
-    /// Whether to show full file paths in the backtrace frames.
+    /// Whether the output contains full paths.
     pub show_full_path: bool,
 }
 
 impl BacktraceFilter {
-    /// Default backtrace filter settings.
+    /// The filter that is used if you do not choose one.
     pub const DEFAULT: Self = Self {
         skipped_initial_crates: &[
             "backtrace",
@@ -628,35 +517,12 @@ impl RootcauseEnvOptions {
 }
 
 impl BacktraceCollector {
-    /// Creates a new [`BacktraceCollector`] with default settings.
+    /// Creates a collector that is configured with [environment
+    /// variables](self#environment-variables).
     ///
-    /// Configuration is controlled by environment variables. By default,
-    /// filtering is applied and backtraces are captured for all reports.
-    ///
-    /// # Environment Variables
-    ///
-    /// - `RUST_BACKTRACE=0` - Does not capture any backtraces
-    /// - `RUST_BACKTRACE=full` - Disables all filtering and shows all frames
-    /// - `ROOTCAUSE_BACKTRACE` - Comma-separated options:
-    ///   - `leafs` - Only capture backtraces for leaf errors (errors without
-    ///     children)
-    ///   - `full_paths` - Show full file paths instead of shortened paths
-    ///
-    /// The `RUST_BACKTRACE=full` setting implies `full_paths` unless explicitly
-    /// overridden by `ROOTCAUSE_BACKTRACE`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::hooks::Hooks;
-    /// use rootcause_backtrace::BacktraceCollector;
-    ///
-    /// // Respects RUST_BACKTRACE and ROOTCAUSE_BACKTRACE environment variables
-    /// Hooks::new()
-    ///     .report_creation_hook(BacktraceCollector::new_from_env())
-    ///     .install()
-    ///     .expect("failed to install hooks");
-    /// ```
+    /// If no variable is set, it captures a backtrace for each report, with
+    /// [`BacktraceFilter::DEFAULT`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     pub fn new_from_env() -> Self {
         let env_options = RootcauseEnvOptions::get();
         let capture_backtrace_for_reports_with_children = !env_options.backtrace_leafs_only;
@@ -752,17 +618,19 @@ const ROOTCAUSE_MATCHER: Option<(&str, usize)> =
     get_rootcause_backtrace_matcher(rootcause::__private::ROOTCAUSE_LOCATION);
 
 impl Backtrace {
-    /// Captures the current stack backtrace, applying optional filtering.
+    /// Captures a backtrace of the current thread.
     ///
-    /// Returns `None` if a backtrace could not be captured.
+    /// Returns `None` if no frame has a known name and source file. This is
+    /// normally the case in a [release build](self#release-builds) without
+    /// debug information. The environment variables have no effect.
     ///
     /// # Examples
     ///
     /// ```
     /// use rootcause_backtrace::{Backtrace, BacktraceFilter};
     ///
-    /// if let Some(bt) = Backtrace::capture(&BacktraceFilter::DEFAULT) {
-    ///     println!("Captured {} frames", bt.entries.len());
+    /// if let Some(backtrace) = Backtrace::capture(&BacktraceFilter::DEFAULT) {
+    ///     println!("{} frames were left out", backtrace.total_omitted_frames);
     /// }
     /// ```
     pub fn capture(filter: &BacktraceFilter) -> Option<Self> {
@@ -1078,87 +946,35 @@ impl FramePath {
     }
 }
 
-/// Extension trait for attaching backtraces to reports.
+/// Adds a [`Backtrace`] to a report, or to the report in a `Result`.
 ///
-/// This trait provides methods to easily attach a captured backtrace to a
-/// report or to the error contained within a `Result`.
-///
-/// # Examples
-///
-/// Attach backtrace to a report:
-///
-/// ```
-/// use std::io;
-///
-/// use rootcause::report;
-/// use rootcause_backtrace::BacktraceExt;
-///
-/// let report = report!(io::Error::other("An error occurred")).attach_backtrace();
-/// ```
-///
-/// Attach backtrace to a `Result`:
-///
-/// ```
-/// use std::io;
-///
-/// use rootcause::{Report, report};
-/// use rootcause_backtrace::BacktraceExt;
-///
-/// fn might_fail() -> Result<(), Report> {
-///     Err(report!(io::Error::other("operation failed")).into_dynamic())
-/// }
-///
-/// let result = might_fail().attach_backtrace();
-/// ```
-///
-/// Use a custom filter:
-///
-/// ```
-/// use std::io;
-///
-/// use rootcause::report;
-/// use rootcause_backtrace::{BacktraceExt, BacktraceFilter};
-///
-/// let mut filter = BacktraceFilter::DEFAULT;
-/// filter.max_entry_count = 50;
-/// filter.show_full_path = true;
-///
-/// let report = report!(io::Error::other("detailed error")).attach_backtrace_with_filter(&filter);
-/// ```
+/// The backtrace is captured when you call one of these methods. If you call
+/// them on the `Result` of a function, the calls inside that function are not
+/// included. Backtraces are captured even if `RUST_BACKTRACE=0` is set.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub trait BacktraceExt: Sized {
-    /// Attaches a captured backtrace to the report using the default filter.
+    /// Attaches a backtrace.
     ///
-    /// The filter can be changed with the same environment variables as
-    /// [`BacktraceCollector::new_from_env`].
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::io;
-    ///
-    /// use rootcause::report;
-    /// use rootcause_backtrace::BacktraceExt;
-    ///
-    /// let report = report!(io::Error::other("error")).attach_backtrace();
-    /// ```
+    /// The [environment variables](self#environment-variables)
+    /// `RUST_BACKTRACE=full` and `ROOTCAUSE_BACKTRACE=full_paths` also apply
+    /// here. See the [crate documentation](self) for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     fn attach_backtrace(self) -> Self {
         self.attach_backtrace_with_filter(&BacktraceCollector::new_from_env().filter)
     }
 
-    /// Attaches a captured backtrace to the report using the specified filter.
+    /// Attaches a backtrace with the given filter.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::io;
-    ///
-    /// use rootcause::report;
+    /// use rootcause::prelude::*;
     /// use rootcause_backtrace::{BacktraceExt, BacktraceFilter};
     ///
     /// let mut filter = BacktraceFilter::DEFAULT;
-    /// filter.max_entry_count = 10;
-    ///
-    /// let report = report!(io::Error::other("error")).attach_backtrace_with_filter(&filter);
+    /// filter.show_full_path = true;
+    /// let report: Report = report!("Unknown color").attach_backtrace_with_filter(&filter);
+    /// # assert!(report.to_string().contains("Backtrace"));
     /// ```
     fn attach_backtrace_with_filter(self, filter: &BacktraceFilter) -> Self;
 }
@@ -1379,3 +1195,8 @@ mod tests {
         assert!(match_cargo_registry_path(path).is_none());
     }
 }
+
+/// Compiles and runs the examples in the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

@@ -1,94 +1,62 @@
 # rootcause-preformat
 
-Preformatting support for the [rootcause](https://docs.rs/rootcause) error reporting library.
+Converts [rootcause](https://docs.rs/rootcause) reports to reports that only contain strings.
 
 [![Crates.io](https://img.shields.io/crates/v/rootcause-preformat.svg)](https://crates.io/crates/rootcause-preformat)
 [![Documentation](https://docs.rs/rootcause-preformat/badge.svg)](https://docs.rs/rootcause-preformat)
 [![License: MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](https://github.com/rootcause-rs/rootcause#license)
 
-## Overview
+This is useful to:
 
-This crate provides extension traits that turn a rootcause `Report` into a version where every context and attachment has been formatted into a `String`. The result behaves the same way when printed, but the original types have been erased.
+- Send a `Local` report to another thread. A preformatted report is always `Send + Sync`.
+- Modify a `Cloneable` report. A preformatted report is a new report, so it is always `Mutable`.
+- Keep the text of the values as it is now. For example, the spans of `rootcause-tracing` are formatted when a report is printed, so they can contain values that were recorded after the error.
 
-Preformatting is useful when you need to:
+The result is still a report, so you can add context and attachments to it, and return it with `?`. It has the same structure and the same output as the original one. The values themselves are lost, so code can no longer search for a specific type of error.
 
-- **Regain mutability.** A preformatted report is always `Mutable`, even if the input was `Cloneable`.
-- **Cross thread boundaries.** Reports containing `!Send`/`!Sync` types (e.g. errors that hold `Rc` or `Cell`) become `Send + Sync` after preformatting.
-- **Freeze the rendered output.** The preformatted version always displays the same way, even if the original types or formatting hooks are no longer available.
-
-## Quick Start
-
-Add to your `Cargo.toml`:
-
-```toml
-[dependencies]
-rootcause = "0.13"
-rootcause-preformat = "0.13"
+```sh
+cargo add rootcause rootcause-preformat
 ```
 
-Bring the extension traits into scope and call `.preformat()`:
-
 ```rust
-use rootcause::{markers::{Mutable, SendSync}, prelude::*};
+use std::{rc::Rc, thread};
+
+use rootcause::{markers::Local, prelude::*};
 use rootcause_preformat::{PreformatReportExt, PreformattedContext};
 
-let report: Report = report!("database connection failed");
-let preformatted: Report<PreformattedContext, Mutable, SendSync> = report.preformat();
+fn main() {
+    let script: Rc<str> = "backup.lua".into();
+    let report: Report<_, _, Local> = report!("The script failed").into_local().attach(script);
 
-// The preformatted report displays identically to the original
-assert_eq!(format!("{}", report), format!("{}", preformatted));
-```
-
-### Crossing thread boundaries
-
-```rust
-use core::cell::Cell;
-use rootcause::{markers::{Local, SendSync}, prelude::*};
-use rootcause_preformat::{PreformatReportExt, PreformattedContext};
-
-// Cell is !Send and !Sync
-#[derive(Debug)]
-struct LocalError { counter: Cell<u32> }
-
-impl core::fmt::Display for LocalError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "Local error: {}", self.counter.get())
-    }
+    // `report` cannot be sent to another thread, because it contains an `Rc`
+    let preformatted: Report<PreformattedContext> = report.preformat();
+    thread::spawn(move || eprintln!("{preformatted}")).join().unwrap();
 }
-
-let local: Report<LocalError, _, Local> = report!(LocalError { counter: Cell::new(42) });
-
-// Preformat to obtain a Send + Sync report
-let send_sync: Report<PreformattedContext, _, SendSync> = local.preformat();
-
-std::thread::spawn(move || {
-    eprintln!("{send_sync}");
-}).join().unwrap();
 ```
 
-## Provided Extension Traits
+This prints:
 
-- **`PreformatReportExt::preformat`** — preformat an entire report tree. Implemented for `Report`, `ReportRef`, and `ReportMut`.
-- **`PreformatAttachmentExt::preformat`** — preformat a single attachment. Implemented for `ReportAttachment`, `ReportAttachmentRef`, and `ReportAttachmentMut`.
-- **`PreformatRootExt::preformat_root`** — extract the typed root context and return a preformatted report alongside it. Useful when you need the typed value for processing and the formatted version for display.
-- **`ContextTransformNestedExt::context_transform_nested`** — transform the root context while nesting the original report (preformatted) as a child. Implemented for `Report<_, Mutable, _>` and `Result<_, Report<_, Mutable, _>>`.
+```text
+ ● The script failed
+ ├ src/main.rs:8
+ ╰ backup.lua
+```
 
-## API Documentation
+If your own error type contains the original error, such as `BackupError::Write(io::Error)`, use `context_transform_nested`. It moves the error into your type, and keeps a preformatted version of it in the report. The [documentation](https://docs.rs/rootcause-preformat) describes this and the other methods.
 
-For complete API documentation, see [docs.rs/rootcause-preformat](https://docs.rs/rootcause-preformat).
+The supported Rust versions and the stability policy are the same as for [`rootcause`](https://github.com/rootcause-rs/rootcause#stability).
 
-## Minimum Supported Rust Version (MSRV)
-
-This crate's MSRV matches rootcause: **1.89.0**
-
-## License
+#### License
 
 <sup>
-Licensed under either of <a href="LICENSE-APACHE">Apache License, Version 2.0</a> or <a href="LICENSE-MIT">MIT license</a> at your option.
+Licensed under either of <a href="LICENSE-APACHE">Apache License, Version
+2.0</a> or <a href="LICENSE-MIT">MIT license</a> at your option.
 </sup>
 
 <br>
 
 <sub>
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this crate by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in this crate by you, as defined in the Apache-2.0 license, shall
+be dual licensed as above, without any additional terms or conditions.
 </sub>
