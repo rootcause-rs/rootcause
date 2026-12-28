@@ -60,7 +60,7 @@ This prints:
  ╰ path: users.txt
 ```
 
-The original error is at the bottom. Each call to `context` added a step above it, and `attach_with` added the path. It is like `attach`, but only runs the closure if there is an error. By default, a report also contains the source location where each step was created.
+The original error is at the bottom. Each call to `context` added a step above it, and `attach_with` added the path. `attach_with` only runs its closure if there is an error. Use `attach` if you already have the value. By default, a report also contains the source location where each step was created.
 
 ## Getting started
 
@@ -72,7 +72,7 @@ cargo add rootcause
 
 Then use `Report` as the error type of a function, and add context and attachments where they are useful.
 
-- The `?` operator works for all errors that implement `Error + Send + Sync`. For `Box<dyn Error>`, and for the errors of libraries such as anyhow, call [`into_rootcause()`](https://docs.rs/rootcause/latest/rootcause/compat/) first.
+- The `?` operator works for all errors that implement `Error + Send + Sync`. For `Box<dyn Error + Send + Sync>`, call [`into_rootcause()`](https://docs.rs/rootcause/latest/rootcause/compat/) first. This also works for the errors of libraries such as anyhow, if you enable the matching `compat-*` feature.
 - `report!` and `bail!` create a report from a message or from your own error type.
 - To return a report from `main`, use [`MainReport`](https://docs.rs/rootcause/latest/rootcause/compat/struct.MainReport.html), which prints it as in the example above.
 - The crate is `no_std`, but requires `alloc`.
@@ -186,11 +186,13 @@ fn sign_up(email: &str) -> Result<&'static str, Report> {
 }
 ```
 
+In a function that returns `Report<InsertError>`, `?` only accepts an `InsertError` or a `Report<InsertError>`. Add an `InsertError` as context to other errors first, such as `.context(InsertError::Timeout)?`.
+
 See [`typed_reports.rs`](examples/typed_reports.rs) for a longer example.
 
 ### Clone a report
 
-A new report can be modified, but not cloned. Convert it if you need it in several places, for example to log it in the background and also show it to the user:
+A new report can be modified, but not cloned. If you need it in several places, for example to log it in the background and also show it to the user, convert it to a cloneable report. A cloneable report can no longer be modified:
 
 ```rust
 use std::thread;
@@ -249,7 +251,7 @@ These features are in separate crates, to keep the core library lightweight:
 | Several errors in one report         | No                 | Yes                             | Yes                        |
 | Source location of each context      | No                 | Yes                             | Yes                        |
 | Backtraces                           | Yes                | Yes                             | With `rootcause-backtrace` |
-| `tracing` spans                      | No                 | Yes                             | With `rootcause-tracing`   |
+| `tracing` spans                      | No                 | With the `spantrace` feature    | With `rootcause-tracing`   |
 | Serialization                        | With your own code | With `serde`, in a fixed format | With your own code         |
 | Cloning                              | No                 | No                              | Yes                        |
 | Values that are not `Send + Sync`    | No                 | No                              | Yes                        |
@@ -265,7 +267,7 @@ You can use rootcause together with these libraries and with eyre: the `compat-a
 
 ## Stability
 
-rootcause follows semantic versioning, as described in [Cargo's SemVer guidelines](https://doc.rust-lang.org/cargo/reference/semver.html). From version 1.0, you can upgrade within a major version without changing your code, except in the cases below. As in the standard library, an addition can also in rare cases require a type annotation.
+rootcause follows semantic versioning, as described in [Cargo's SemVer guidelines](https://doc.rust-lang.org/cargo/reference/semver.html). From version 1.0, you can upgrade within a major version without changing your code, except in the cases below. As in the standard library, an addition can also in rare cases require a small change, such as a type annotation.
 
 - **Output**: The formatted output of a report can change in any version. The same applies to the information that is collected automatically, such as source locations. To handle an error in code, look for the types that you need instead of parsing the output.
 - **Compatibility features**: Each `compat-*` feature supports one semver-compatible range of versions of another library, such as error-stack 0.8. Support for a new incompatible version is added as a new feature. We normally keep the existing features within a major version. We can remove one in a minor version if the supported versions of the other library are abandoned, yanked, or have a security issue that is not fixed.

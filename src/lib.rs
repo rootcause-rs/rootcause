@@ -85,9 +85,9 @@
 //! ```
 //!
 //! The original error is at the bottom. Each call to [`context`] added a step above
-//! it, and [`attach_with`] added the path. It is like [`attach`], but only runs the
-//! closure if there is an error. By default, a report also contains the source
-//! location where each step was created.
+//! it, and [`attach_with`] added the path. [`attach_with`] only runs its closure if
+//! there is an error. Use [`attach`] if you already have the value. By default, a
+//! report also contains the source location where each step was created.
 //!
 //! For a longer introduction, see the [`basic.rs`] example.
 //!
