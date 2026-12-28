@@ -572,6 +572,7 @@ impl BacktraceFilter {
             "backtrace",
             "rootcause",
             "rootcause-backtrace",
+            "rootcause-preformat",
             "core",
             "std",
             "alloc",
