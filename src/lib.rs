@@ -26,7 +26,7 @@
 //! <img src="https://github.com/rootcause-rs/rootcause/raw/main/rootcause.png" width="192">
 //!
 //! rootcause provides the [`Report`] type, which you use as the error type of your
-//! functions: `Result<T, Report>`. The `?` operator converts other errors to
+//! functions: `Result<T, Report>`. The `?` operator converts most other errors to
 //! reports. As a report is returned through your code, you can add to it:
 //!
 //! - Context, which describes what went wrong at a higher level, such as "Failed to
@@ -38,7 +38,8 @@
 //! their original types.
 //!
 //! For example, the error "No such file or directory" does not say which file is
-//! missing, or what the program needed it for. This function adds both:
+//! missing, or what the program needed it for. `count_users` adds both, and its
+//! caller adds another context:
 //!
 //! ```
 //! use std::fs;
@@ -47,16 +48,23 @@
 //!
 //! fn count_users(path: &str) -> Result<usize, Report> {
 //!     let users: String = fs::read_to_string(path)
-//!         .attach(format!("path: {path}"))
+//!         .attach_with(|| format!("path: {path}"))
 //!         .context("Failed to read the user list")?;
 //!     Ok(users.lines().count())
 //! }
 //!
+//! fn print_statistics() -> Result<(), Report> {
+//!     let count: usize = count_users("users.txt").context("Failed to create the statistics")?;
+//!     println!("{count} users");
+//!     Ok(())
+//! }
+//!
 //! fn main() {
-//!     if let Err(report) = count_users("users.txt") {
+//!     if let Err(report) = print_statistics() {
 //!         eprintln!("{report}");
 //! #         let output = report.to_string();
-//! #         assert!(output.starts_with("\n ● Failed to read the user list\n"));
+//! #         assert!(output.starts_with("\n ● Failed to create the statistics\n"));
+//! #         assert!(output.contains(" ● Failed to read the user list\n"));
 //! #         assert!(output.contains(" ╰ path: users.txt\n"));
 //!     }
 //! }
@@ -65,6 +73,9 @@
 //! This prints:
 //!
 //! ```text
+//!  ● Failed to create the statistics
+//!  ├ src/main.rs:13
+//!  │
 //!  ● Failed to read the user list
 //!  ├ src/main.rs:8
 //!  │
@@ -73,9 +84,10 @@
 //!  ╰ path: users.txt
 //! ```
 //!
-//! The original error is at the bottom. [`context`] added the step above it, and
-//! [`attach`] added the path. By default, a report also contains the source
-//! location where each step was created.
+//! The original error is at the bottom. Each call to [`context`] added a step above
+//! it, and [`attach_with`] added the path. [`attach_with`] only runs its closure if
+//! there is an error. Use [`attach`] if you already have the value. By default, a
+//! report also contains the source location where each step was created.
 //!
 //! For a longer introduction, see the [`basic.rs`] example.
 //!
@@ -85,7 +97,7 @@
 //! and each call to [`context`] adds a step above it. Each step has:
 //!
 //! - A context, which describes what went wrong. In the example, the contexts are
-//!   the message "Failed to read the user list" and the original I/O error.
+//!   the two messages and the original I/O error.
 //! - Attachments, which are additional details. In the example, these are the path
 //!   and the source locations.
 //! - Children, which are the reports of the steps that led to this one.
@@ -248,6 +260,7 @@
 //! [`Local`]: crate::markers::Local
 //! [`context`]: crate::prelude::ResultExt::context
 //! [`attach`]: crate::prelude::ResultExt::attach
+//! [`attach_with`]: crate::prelude::ResultExt::attach_with
 //! [`ResultExt`]: crate::prelude::ResultExt
 //! [`IteratorExt`]: crate::prelude::IteratorExt
 //! [`OptionExt`]: crate::option_ext::OptionExt
@@ -476,3 +489,8 @@ pub mod __private {
         }
     }
 }
+
+/// Compiles and runs the examples in the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

@@ -1,6 +1,6 @@
 # rootcause
 
-A flexible, ergonomic, and inspectable error reporting library for Rust.
+An error reporting library with structured, inspectable error reports.
 
 [![Build Status](https://github.com/rootcause-rs/rootcause/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/rootcause-rs/rootcause/actions/workflows/rust.yml)
 [![Crates.io](https://img.shields.io/crates/v/rootcause.svg)](https://crates.io/crates/rootcause)
@@ -12,324 +12,281 @@ A flexible, ergonomic, and inspectable error reporting library for Rust.
 
 ## Overview
 
-rootcause helps you build rich, structured error reports that capture not just what went wrong, but the full context and history.
+rootcause provides the [`Report`] type, which you use as the error type of your functions: `Result<T, Report>`. The `?` operator converts most other errors to reports. As a report is returned through your code, you can add to it:
 
-Here's a simple example (from [`examples/basic.rs`](examples/basic.rs)) showing how errors build up context as they propagate through your call stack:
+- Context, which describes what went wrong at a higher level, such as "Failed to read the user list".
+- Attachments, which are details such as a file path or a request ID.
+
+Both can be values of your own types, not only strings. You can print the report as a readable message, or handle the error in code, where the values still have their original types.
+
+For example, the error "No such file or directory" does not say which file is missing, or what the program needed it for. `count_users` adds both, and its caller adds another context:
 
 ```rust
+use std::fs;
+
 use rootcause::prelude::*;
 
-fn read_file(path: &str) -> Result<String, Report> {
-    // The ? operator automatically converts io::Error to Report
-    let content = std::fs::read_to_string(path)?;
-    Ok(content)
+fn count_users(path: &str) -> Result<usize, Report> {
+    let users: String = fs::read_to_string(path)
+        .attach_with(|| format!("path: {path}"))
+        .context("Failed to read the user list")?;
+    Ok(users.lines().count())
 }
 
-fn load_config(path: &str) -> Result<String, Report> {
-    // Add context to explain what this file is for
-    let content = read_file(path)
-        .context("Failed to load application configuration")?;
-    Ok(content)
-}
-
-fn load_config_with_debug_info(path: &str) -> Result<String, Report> {
-    // Attach debugging information
-    let content = load_config(path)
-        .attach(format!("Config path: {path}"))
-        .attach("Expected format: TOML")?;
-    Ok(content)
-}
-
-fn startup(config_path: &str, environment: &str) -> Result<(), Report> {
-    let _config = load_config_with_debug_info(config_path)
-        .context("Application startup failed")
-        .attach(format!("Environment: {environment}"))?;
+fn print_statistics() -> Result<(), Report> {
+    let count: usize = count_users("users.txt").context("Failed to create the statistics")?;
+    println!("{count} users");
     Ok(())
 }
+
+fn main() {
+    if let Err(report) = print_statistics() {
+        eprintln!("{report}");
+    }
+}
 ```
 
-When `startup()` fails, you get a chain showing the full story:
+This prints:
 
-```
- ● Application startup failed
- ├ examples/basic.rs:76:10
- ├ Environment: production
+```text
+ ● Failed to create the statistics
+ ├ src/main.rs:13
  │
- ● Failed to load application configuration
- ├ examples/basic.rs:47:35
- ├ Config path: /nonexistent/config.toml
- ├ Expected format: TOML
+ ● Failed to read the user list
+ ├ src/main.rs:8
  │
  ● No such file or directory (os error 2)
- ╰ examples/basic.rs:34:19
+ ├ src/main.rs:7
+ ╰ path: users.txt
 ```
 
-Each layer adds context and debugging information, building a trail from the high-level operation down to the root cause.
+The original error is at the bottom. Each call to `context` added a step above it, and `attach_with` added the path. `attach_with` only runs its closure if there is an error. Use `attach` if you already have the value. By default, a report also contains the source location where each step was created.
 
-## Core Concepts
+## Getting started
 
-At a high level, rootcause helps you build a tree of error reports. Each node in the tree represents a step in the error's history - you start with a root error, then add context and attachments as it propagates up through your code.
+Add rootcause to your project:
 
-Most error reports are linear chains (just like anyhow), but the tree structure lets you collect multiple related errors when needed.
+```sh
+cargo add rootcause
+```
 
-## Project Goals
+Then use `Report` as the error type of a function, and add context and attachments where they are useful.
 
-- **Ergonomic**: The `?` operator should work with most error types, even ones not designed for this library
-- **Multi-failure tracking**: When operations fail multiple times (retry attempts, batch processing, parallel execution), all failures should be captured and preserved in a single report
-- **Inspectable**: The objects in a Report should not be glorified strings. Inspecting and interacting with them should be easy
-- **Optionally typed**: Users should be able to (optionally) specify the type of the context in the root node
-- **Beautiful**: The default formatting should look pleasant—and if it doesn't match your style, the hook system lets you customize it
-- **Cloneable**: It should be possible to clone a `Report` when you need to
-- **Self-documenting**: Reports should automatically capture information (like backtraces and locations) that might be useful in debugging
-- **Customizable**: It should be possible to customize what data gets collected, or how reports are formatted
-- **Lightweight**: `Report` has a pointer-sized representation, keeping `Result<T, Report>` small and fast
+- The `?` operator works for all errors that implement `Error + Send + Sync`. For `Box<dyn Error + Send + Sync>`, call [`into_rootcause()`](https://docs.rs/rootcause/latest/rootcause/compat/) first. This also works for the errors of libraries such as anyhow, if you enable the matching `compat-*` feature.
+- `report!` and `bail!` create a report from a message or from your own error type.
+- To return a report from `main`, use [`MainReport`](https://docs.rs/rootcause/latest/rootcause/compat/struct.MainReport.html), which prints it as in the example above.
+- The crate is `no_std`, but requires `alloc`.
+
+To learn more:
+
+- [`examples/basic.rs`](examples/basic.rs) is a longer introduction.
+- The [documentation](https://docs.rs/rootcause) explains the concepts, and has a list of where to find things.
+- The [examples directory](examples/README.md) has programs for many use cases, including how to [migrate from anyhow](examples/anyhow_migration.rs) in steps.
 
 ## Why rootcause?
 
-### Collecting Multiple Errors
+### Report several failures at once
 
-When operations fail multiple times (retries, batch processing, parallel tasks), rootcause lets you gather all the failures into a single tree structure with readable output (from [`examples/retry_with_collection.rs`](examples/retry_with_collection.rs)):
+Most reports are a simple chain, as in the example above. If several operations fail, a report can also contain all of the failures. This is useful when you validate input, because the user gets all of the errors at once:
 
 ```rust
-use rootcause::{prelude::*, report_collection::ReportCollection};
+use rootcause::prelude::*;
 
-fn fetch_document_with_retry(url: &str, retry_count: usize) -> Result<Vec<u8>, Report> {
-    let mut errors = ReportCollection::new();
+fn parse_measurements(text: &str) -> Result<Vec<f64>, Report> {
+    let measurements: Vec<f64> = text
+        .lines()
+        .map(|line| line.parse::<f64>().attach_with(|| format!("line: {line:?}")))
+        .collect_reports()
+        .context("Invalid measurements")?;
+    Ok(measurements)
+}
 
-    for attempt in 1..=retry_count {
-        match fetch_document(url).attach_with(|| format!("Attempt #{attempt}")) {
-            Ok(data) => return Ok(data),
-            // Make error cloneable so we can store it (see "Supporting..." section below)
-            Err(error) => errors.push(error.into_cloneable()),
-        }
+fn main() {
+    if let Err(report) = parse_measurements("20.5\n21,0\n19.8\n\n") {
+        eprintln!("{report}");
     }
-
-    Err(errors.context(format!("Unable to fetch document {url}")))?
 }
 ```
 
-The output from the above function will be a tree with data associated to each node:
-
-```
- ● Unable to fetch document http://example.com
- ├ examples/retry_with_collection.rs:59:16
+```text
+ ● Invalid measurements
+ ├ src/main.rs:8
  │
- ├─ ● HTTP error: 500 Internal server error
- │  ├ examples/retry_with_collection.rs:42:9
- │  ╰ Attempt #1
+ ├─ ● invalid float literal
+ │  ├ src/main.rs:6
+ │  ╰ line: "21,0"
  │
- ╰─ ● HTTP error: 404 Not found
-    ├ examples/retry_with_collection.rs:42:9
-    ╰ Attempt #2
+ ╰─ ● cannot parse float from empty string
+    ├ src/main.rs:6
+    ╰ line: ""
 ```
 
-For more tree examples, see [`retry_with_collection.rs`](examples/retry_with_collection.rs) and [`batch_processing.rs`](examples/batch_processing.rs).
+You can also add failures one at a time, for example to keep the error of each retry. See [`retry_with_collection.rs`](examples/retry_with_collection.rs) and [`batch_processing.rs`](examples/batch_processing.rs).
 
-### Inspecting Error Trees
+### Use the values in a report
 
-Errors aren't just formatted strings—they're structured objects you can traverse and analyze programmatically. This enables analytics, custom error handling, and automated debugging (from [`examples/inspecting_errors.rs`](examples/inspecting_errors.rs)):
+Contexts and attachments keep their original types, so your code can use them to decide what to do. This function gets a delay from an attachment, no matter how much context was added above it:
 
 ```rust
+use std::time::Duration;
+
 use rootcause::prelude::*;
 
-// Analyze retry failures to extract structured data
-fn analyze_retry_failures(report: &Report) -> Vec<(u32, u16)> {
-    let mut attempts = Vec::new();
+#[derive(Debug, derive_more::Display)]
+#[display("retry after {} s", _0.as_secs())]
+struct RetryAfter(Duration);
 
-    // Traverse all nodes in the error tree
-    for node in report.iter_reports() {
-        // Try to downcast the context to NetworkError
-        if let Some(network_err) = node.downcast_current_context::<NetworkError>() {
-            // Search through attachments for RetryMetadata
-            for attachment in node.attachments().iter() {
-                if let Some(retry_meta) = attachment.downcast_inner::<RetryMetadata>() {
-                    attempts.push((retry_meta.attempt, network_err.status_code));
-                }
-            }
-        }
-    }
+fn retry_delay(report: &Report) -> Option<Duration> {
+    report
+        .iter_reports()
+        .flat_map(|node| node.attachments().iter())
+        .find_map(|attachment| attachment.downcast_inner::<RetryAfter>())
+        .map(|retry_after| retry_after.0)
+}
 
-    attempts
+fn main() {
+    let report: Report = report!("Too many requests")
+        .attach(RetryAfter(Duration::from_secs(30)))
+        .context("Failed to notify the user")
+        .into_dynamic();
+    assert_eq!(retry_delay(&report), Some(Duration::from_secs(30)));
 }
 ```
 
-This lets you extract retry statistics, categorize errors, or build custom monitoring—not just display them. See [`inspecting_errors.rs`](examples/inspecting_errors.rs) for complete examples.
+See [`inspecting_errors.rs`](examples/inspecting_errors.rs) for a longer example.
 
-### Supporting Advanced Use Cases
+### Let callers handle specific errors
 
-When you need to use the same error in multiple places—like sending to a logging backend and displaying to a user, potentially on different threads—you can make errors cloneable:
-
-```rust
-use rootcause::prelude::*;
-
-// Make the error cloneable so we can use it multiple times
-let error = fetch_data().unwrap_err().into_cloneable();
-
-// Send to background logging service
-let log_error = error.clone();
-tokio::spawn(async move {
-    log_to_backend(log_error).await;
-});
-
-// Also display to user
-display_error(error);
-```
-
-For the niche case where you're working with `!Send` errors from other libraries or need to attach thread-local data:
-
-```rust
-// Include thread-local data in error reports
-let report: Report<_, _, Local> = report!(MyError)
-    .attach(Rc::new(expensive_data));
-```
-
-Most code uses the defaults, but these type parameters are available when you need them. See [Report Type Parameters](https://docs.rs/rootcause/latest/rootcause/#report-type-parameters) for details.
-
-### Type-Safe Error Handling
-
-Libraries often need to preserve specific error types so callers can handle errors programmatically. Use `Report<YourError>` to enable pattern matching without runtime type checks (simplified from [`examples/typed_reports.rs`](examples/typed_reports.rs)):
+A plain `Report` accepts any error. This is enough if callers only print the error or pass it on. If they need to handle specific errors, which is common for libraries, use `Report<MyError>`:
 
 ```rust
 use rootcause::prelude::*;
 
-// Library function returns typed error
-fn query_database(id: u32) -> Result<Data, Report<DatabaseError>> {
-    // ... can fail with specific error types
+#[derive(Debug, thiserror::Error)]
+enum InsertError {
+    #[error("The database did not respond in time")]
+    Timeout,
+    #[error("The email address is already in use")]
+    DuplicateEmail,
 }
 
-// Caller can pattern match to handle errors intelligently
-fn process_with_retry(id: u32) -> Result<Data, Report> {
-    match query_database(id) {
-        Ok(data) => Ok(data),
-        Err(report) => {
-            // Pattern match on the typed context
-            match report.current_context() {
-                DatabaseError::ConnectionLost | DatabaseError::QueryTimeout => {
-                    // Retry transient errors
-                    query_database(id).map_err(|e| e.into_dynamic())
-                }
-                DatabaseError::ConstraintViolation { .. } => {
-                    // Don't retry permanent errors
-                    Err(report.into_dynamic())
-                }
-            }
-        }
+fn insert_user(email: &str) -> Result<(), Report<InsertError>> {
+    // ...
+    Err(report!(InsertError::DuplicateEmail).attach(format!("email: {email}")))
+}
+
+fn sign_up(email: &str) -> Result<&'static str, Report> {
+    let Err(report) = insert_user(email) else {
+        return Ok("Welcome!");
+    };
+    match report.current_context() {
+        InsertError::DuplicateEmail => Ok("You already have an account"),
+        InsertError::Timeout => Err(report.into_dynamic()),
     }
 }
 ```
 
-See [`typed_reports.rs`](examples/typed_reports.rs) for a complete example with retry logic.
+In a function that returns `Report<InsertError>`, `?` only accepts an `InsertError` or a `Report<InsertError>`. Add an `InsertError` as context to other errors first, such as `.context(InsertError::Timeout)?`.
 
-## Quick Start
+See [`typed_reports.rs`](examples/typed_reports.rs) for a longer example.
 
-Add this to your `Cargo.toml`:
+### Clone a report
 
-```toml
-[dependencies]
-rootcause = "0.13.0"
-```
-
-Use `Report` as your error type:
+A new report can be modified, but not cloned. If you need it in several places, for example to log it in the background and also show it to the user, convert it to a cloneable report. A cloneable report can no longer be modified:
 
 ```rust
-use rootcause::prelude::*;
+use std::thread;
 
-fn your_function() -> Result<(), Report> {
-    // Your existing code with ? already works
-    std::fs::read_to_string("/path/to/file")?;
-    Ok(())
+use rootcause::{markers::Cloneable, prelude::*};
+
+fn main() {
+    let report: Report = report!("Failed to save the document");
+    let report: Report<_, Cloneable> = report.into_cloneable();
+
+    let for_log = report.clone();
+    let logger = thread::spawn(move || eprintln!("{for_log}"));
+    println!("{report}");
+    logger.join().unwrap();
 }
 ```
 
-That's it! The `?` operator automatically converts any error type to `Report`.
+A report can also contain values that are not `Send + Sync`, such as an `Rc`. See [report type parameters](https://docs.rs/rootcause/latest/rootcause/#report-type-parameters).
 
-**Ready to learn more?** See [`examples/basic.rs`](examples/basic.rs) for a hands-on tutorial covering `.context()`, `.attach()`, and composing error chains.
+### Change all reports in a program
 
-## Ecosystem
+[Hooks](https://docs.rs/rootcause/latest/rootcause/hooks/) apply to all reports in a program. A hook can add a request ID to every new report, hide sensitive values, or print reports with colors or in your own format. See [`report_creation_hook.rs`](examples/report_creation_hook.rs) and [`formatting_hooks.rs`](examples/formatting_hooks.rs).
 
-rootcause is designed to be lightweight and extensible. The core library provides essential error handling functionality, while optional companion crates add specialized capabilities:
+To change how a single value is formatted, use a handler. See [`custom_handler.rs`](examples/custom_handler.rs).
 
-- **[`rootcause-backtrace`](https://docs.rs/rootcause-backtrace)** - Automatic stack trace capture for debugging. Install hooks to attach backtraces to all errors, or use the extension trait to add them selectively.
-- **[`rootcause-tracing`](https://docs.rs/rootcause-tracing)** - Tracing span capture for error reports. Automatically capture and display the active tracing spans when errors occur, providing operation context especially useful in async code.
-- **[`rootcause-preformat`](https://docs.rs/rootcause-preformat)** - Extension traits for preformatting reports and attachments. Most useful when you need to go from a `Local` report to a `SendSync` one, or to freeze the rendered output before the original types/hooks go out of scope.
+## Design goals
 
-## Next Steps
+- **Ergonomic**: The `?` operator should work with most error types, even ones not designed for this library.
+- **Multi-failure tracking**: When several operations fail, such as retry attempts or the items of a batch, one report should be able to contain all of the failures.
+- **Inspectable**: The objects in a report should not be glorified strings. It should be easy to inspect them and interact with them.
+- **Optionally typed**: You should be able to choose whether the type of the error is part of the function signature.
+- **Beautiful**: The default output should look pleasant.
+- **Customizable**: If the default does not match your needs, you should be able to change which information is collected and how it is formatted.
+- **Self-documenting**: Reports should automatically capture information that is useful for debugging, such as source locations.
+- **Cloneable**: It should be possible to clone a report when you need to.
+- **Lightweight**: A `Report` should have the size of a pointer, to keep `Result<T, Report>` small and fast.
 
-- **New to rootcause?** See [`examples/basic.rs`](examples/basic.rs) for a hands-on introduction
-- **More examples:** Browse the [`examples/`](examples/) directory for common patterns
-- **Full API documentation:** [docs.rs/rootcause](https://docs.rs/rootcause)
+## Companion crates
 
-## Features
+These features are in separate crates, to keep the core library lightweight:
 
-- **`std`** (default): Enable standard library support
+- [`rootcause-backtrace`](https://docs.rs/rootcause-backtrace) has a hook that adds a backtrace to each report. You can also add one only to the reports that you choose.
+- [`rootcause-tracing`](https://docs.rs/rootcause-tracing) has a hook that adds the current [`tracing`](https://docs.rs/tracing) spans to each report, and a layer that records the fields of the spans.
+- [`rootcause-preformat`](https://docs.rs/rootcause-preformat) creates a copy of a report where all values are formatted as strings. The copy can be sent to other threads, even if the original could not.
 
-## Coming from other libraries?
+[`rootcause-internals`](https://docs.rs/rootcause-internals) has the data structures and most of the unsafe code. You do not need to use it directly.
 
-| Feature                    | anyhow              | error-stack                 | rootcause                     |
-| -------------------------- | ------------------- | --------------------------- | ----------------------------- |
-| **Error structure**        | Linear chain        | Opaque attachment model     | Explicit tree                 |
-| **Type safety**            | No                  | Required                    | Optional                      |
-| **Adding context**         | `.context()`        | `.change_context()`         | `.context()`                  |
-| **Structured attachments** | No                  | Yes (`.attach_printable()`) | Yes (`.attach()`)             |
-| **Tree navigation**        | Linear (`.chain()`) | Limited iterators           | Full tree access              |
-| **Cloneable errors**       | No                  | No                          | Yes (`Report<_, Cloneable>`)  |
-| **Thread-local errors**    | No                  | No                          | Yes (`Report<_, _, Local>`)   |
-| **Location tracking**      | Single backtrace    | ?                           | Multiple backtraces supported |
-| **Customization hooks**    | No                  | Formatting only             | Creation + formatting         |
+## Comparison with other libraries
 
-See the retry example in ["Why rootcause?"](#why-rootcause) for how the tree structure enables collecting multiple related errors with `ReportCollection`.
+|                                      | anyhow             | error-stack                     | rootcause                  |
+| ------------------------------------ | ------------------ | ------------------------------- | -------------------------- |
+| Error type in the function signature | No                 | Required                        | Optional                   |
+| Structure of a report                | Chain of errors    | Tree of frames                  | Tree of contexts           |
+| Attachments                          | No                 | Separate frames                 | Attached to a context      |
+| Finding the attachments of a context | No attachments     | By walking the frames           | `node.attachments()`       |
+| Several errors in one report         | No                 | Yes                             | Yes                        |
+| Source location of each context      | No                 | Yes                             | Yes                        |
+| Backtraces                           | Yes                | Yes                             | With `rootcause-backtrace` |
+| `tracing` spans                      | No                 | With the `spantrace` feature    | With `rootcause-tracing`   |
+| Serialization                        | With your own code | With `serde`, in a fixed format | With your own code         |
+| Cloning                              | No                 | No                              | Yes                        |
+| Values that are not `Send + Sync`    | No                 | No                              | Yes                        |
+| Hooks                                | No                 | Formatting                      | Creation and formatting    |
 
-## Advanced Features
+This compares anyhow 1.0, error-stack 0.8 and rootcause 1.0.
 
-Once you're comfortable with the basics, rootcause offers powerful features for complex scenarios. See the [examples directory](examples/) for patterns including:
+In rootcause, a context and its attachments belong to the same node. For example, if a report contains several failed requests, you can search for the one that was rate limited, and then read the `RetryAfter` attachment from that node.
 
-- [`retry_with_collection.rs`](examples/retry_with_collection.rs) - Collecting multiple retry attempts
-- [`batch_processing.rs`](examples/batch_processing.rs) - Gathering errors from parallel operations
-- [`inspecting_errors.rs`](examples/inspecting_errors.rs) - Programmatic tree traversal and data extraction for analytics
-- [`following_error_sources.rs`](examples/following_error_sources.rs) - Controlling how much of an error's source chain is shown
-- [`custom_handler.rs`](examples/custom_handler.rs) - Customizing error formatting and data collection
-- [`formatting_hooks.rs`](examples/formatting_hooks.rs) - Advanced formatting customization
+rootcause does not implement `Serialize`, because the right format depends on the application. You can read all contexts, attachments and children of a report, and serialize them in the format that you need.
 
-## Architecture
+You can use rootcause together with these libraries and with eyre: the `compat-anyhow1`, `compat-error-stack08` and `compat-eyre06` features have [conversions in both directions](https://docs.rs/rootcause/latest/rootcause/compat/).
 
-The rootcause ecosystem consists of multiple crates:
+## Stability
 
-**Core:**
+rootcause follows semantic versioning, as described in [Cargo's SemVer guidelines](https://doc.rust-lang.org/cargo/reference/semver.html). From version 1.0, you can upgrade within a major version without changing your code, except in the cases below. As in the standard library, an addition can also in rare cases require a small change, such as a type annotation.
 
-- **`rootcause`** - The main user-facing API with type-safe abstractions. Uses type markers to ensure the underlying data structures are used safely.
-- **`rootcause-internals`** - Low-level data structures and memory management. Handles the actual report storage, allocations, and pointer manipulation.
-
-**Extensions:**
-
-- **`rootcause-backtrace`** - Optional backtrace capture support. Provides hooks for automatic stack trace collection.
-- **`rootcause-tracing`** - Optional tracing span capture. Provides hooks to attach active tracing spans to error reports.
-- **`rootcause-preformat`** - Provides extension traits for preformatting a report in order to go from `Local` objects to a `SendSync` ones.
-
-The split between `rootcause` and `rootcause-internals` provides a clean API boundary: internals define how data is stored, while the main crate ensures that storage is accessed safely through Rust's type system. This makes it easy to understand the underlying representation while keeping the safe API ergonomic. Extensions integrate via the hook system without requiring changes to core.
-
-## Stability and Roadmap
-
-**Current status:** Pre-1.0 (v0.13.0)
-
-rootcause follows semantic versioning. As a 0.x library, breaking changes may occur in minor version bumps (0.x → 0.x+1). We're actively refining the API based on real-world usage and focused on reaching 1.0.
-
-**When to adopt:**
-
-- ✅ **Now**: If you value the inspection capabilities and can tolerate occasional breaking changes during 0.x
-- ⏳ **Wait for 1.0**: If you need long-term API stability guarantees
-
-We're committed to reaching 1.0, but we want to get the API right first.
+- **Output**: The formatted output of a report can change in any version. The same applies to the information that is collected automatically, such as source locations. To handle an error in code, look for the types that you need instead of parsing the output.
+- **Compatibility features**: Each `compat-*` feature supports one semver-compatible range of versions of another library, such as error-stack 0.8. Support for a new incompatible version is added as a new feature. We normally keep the existing features within a major version. We can remove one in a minor version if the supported versions of the other library are abandoned, yanked, or have a security issue that is not fixed.
+- **Companion crates**: `rootcause-backtrace`, `rootcause-tracing` and `rootcause-preformat` follow the same rules, but can get a new major version independently of `rootcause`. For example, this can be necessary for a new incompatible version of `tracing`.
+- **Internals**: `rootcause-internals`, and items that are hidden from the documentation, have no stability guarantee. The items that `rootcause` re-exports from `rootcause-internals` are covered.
+- **Soundness**: If safe code can cause undefined behavior through one of these crates, and there is no compatible fix, we may make a breaking change in a minor or patch version.
 
 ## Minimum Supported Rust Version (MSRV)
 
-Our current Minimum Supported Rust Version is 1.89.0. When adding features, we will follow these guidelines:
+The current MSRV of all crates is 1.89.0.
 
-- We will always support the latest five minor Rust versions (or more). This gives you a 6 month window to upgrade your compiler.
-- Any change to the MSRV will be accompanied with a minor version bump.
+- Each release supports at least the five latest minor versions of Rust at that time. This gives you about six months to upgrade your compiler.
+- An increase of the MSRV is not a breaking change, but only happens in a minor version.
 
 ## Acknowledgements
 
-This library was inspired by and draws ideas from several existing error handling libraries in the Rust ecosystem, including [`anyhow`](https://docs.rs/anyhow), [`thiserror`](https://docs.rs/thiserror), and [`error-stack`](https://docs.rs/error-stack).
+This library is inspired by [`anyhow`](https://docs.rs/anyhow), [`thiserror`](https://docs.rs/thiserror) and [`error-stack`](https://docs.rs/error-stack).
+
+[`Report`]: https://docs.rs/rootcause/latest/rootcause/struct.Report.html
 
 #### License
 
