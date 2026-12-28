@@ -240,7 +240,7 @@ These features are in separate crates, to keep the core library lightweight:
 | -------------------------------------- | ------------------ | ---------------------------------------------------------------- | -------------------------------------------------------------- |
 | Error type in the function signature   | No                 | Required                                                         | Optional                                                       |
 | Structure of a report                  | A chain of errors  | A tree where each context and each attachment is a separate node | A tree where each node has a context, attachments and children |
-| Finding the attachments of a context   | No attachments     | Your code matches the frames                                     | `node.attachments()`                                           |
+| Finding the attachments of a context   | No attachments     | By walking the frames                                            | `node.attachments()`                                           |
 | Attachments, separate from the context | No                 | Yes                                                              | Yes                                                            |
 | Several errors in one report           | No                 | Yes                                                              | Yes                                                            |
 | Source location of each context        | No                 | Yes                                                              | Yes                                                            |
@@ -253,7 +253,7 @@ These features are in separate crates, to keep the core library lightweight:
 
 This compares anyhow 1.0, error-stack 0.8 and rootcause 1.0.
 
-The structure matters when your code uses the values in a report. For example, a report can contain several failed requests, and you want the `RetryAfter` attachment of the one that was rate limited. In rootcause, the error and its attachments belong to the same node. In error-stack, they are separate frames, so your code has to keep track of which attachments belong to which error.
+In rootcause, a context and its attachments belong to the same node. For example, if a report contains several failed requests, you can search for the one that was rate limited, and then read the `RetryAfter` attachment from that node.
 
 rootcause does not implement `Serialize`, because the right format depends on the application. You can read all contexts, attachments and children of a report, and serialize them in the format that you need.
 
