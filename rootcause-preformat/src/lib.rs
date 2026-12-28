@@ -59,6 +59,7 @@ extern crate alloc;
 
 use rootcause::{
     Report, ReportMut, ReportRef, handlers,
+    hooks::attachment_formatter::AttachmentParent,
     markers::{self, Mutable, ReportOwnershipMarker, SendSync},
     report_attachment::{ReportAttachment, ReportAttachmentMut, ReportAttachmentRef},
 };
@@ -157,7 +158,7 @@ impl<'a, A: ?Sized> PreformatAttachmentExt for ReportAttachmentMut<'a, A> {
 impl<'a, A: ?Sized> PreformatAttachmentExt for ReportAttachmentRef<'a, A> {
     fn preformat(&self) -> ReportAttachment<PreformattedAttachment, SendSync> {
         ReportAttachment::new_custom::<preformatted::PreformattedHandler>(
-            PreformattedAttachment::new_from_attachment(*self),
+            PreformattedAttachment::new_from_attachment(*self, None),
         )
     }
 }
@@ -320,6 +321,7 @@ impl<'a, C: ?Sized, T> PreformatReportExt for ReportMut<'a, C, T> {
 impl<'a, C: ?Sized, O, T> PreformatReportExt for ReportRef<'a, C, O, T> {
     fn preformat(&self) -> Report<PreformattedContext, Mutable, SendSync> {
         let preformatted_context = PreformattedContext::new_from_context(*self);
+        let parent = self.into_dynamic().into_uncloneable().into_local();
         Report::from_parts_unhooked::<preformatted::PreformattedHandler>(
             preformatted_context,
             self.children()
@@ -328,7 +330,14 @@ impl<'a, C: ?Sized, O, T> PreformatReportExt for ReportRef<'a, C, O, T> {
                 .collect(),
             self.attachments()
                 .iter()
-                .map(|attachment| attachment.preformat().into_dynamic())
+                .enumerate()
+                .map(|(index, attachment)| {
+                    let parent = AttachmentParent::new(parent, index);
+                    ReportAttachment::new_custom::<preformatted::PreformattedHandler>(
+                        PreformattedAttachment::new_from_attachment(attachment, Some(parent)),
+                    )
+                    .into_dynamic()
+                })
                 .collect(),
         )
     }

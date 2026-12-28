@@ -45,6 +45,7 @@ use rootcause::{
     handlers::{
         AttachmentFormattingStyle, AttachmentHandler, ContextFormattingStyle, ContextHandler,
     },
+    hooks::attachment_formatter::AttachmentParent,
     report_attachment::ReportAttachmentRef,
 };
 
@@ -245,14 +246,29 @@ pub struct PreformattedAttachment {
 }
 
 impl PreformattedAttachment {
-    pub(crate) fn new_from_attachment<A>(attachment: ReportAttachmentRef<'_, A>) -> Self
+    /// The parent is `None` if the attachment is not preformatted as a part of a
+    /// report.
+    pub(crate) fn new_from_attachment<A>(
+        attachment: ReportAttachmentRef<'_, A>,
+        parent: Option<AttachmentParent<'_>>,
+    ) -> Self
     where
         A: ?Sized,
     {
+        let (display, debug) = match parent {
+            Some(parent) => {
+                let formatted = attachment.format_inner_with_parent(parent);
+                (format!("{formatted}"), format!("{formatted:?}"))
+            }
+            None => {
+                let formatted = attachment.format_inner();
+                (format!("{formatted}"), format!("{formatted:?}"))
+            }
+        };
         Self {
             original_type_id: attachment.inner_type_id(),
-            display: format!("{}", attachment.format_inner()),
-            debug: format!("{:?}", attachment.format_inner()),
+            display,
+            debug,
             display_preferred_formatting_style: attachment
                 .preferred_formatting_style(rootcause::handlers::FormattingFunction::Display),
             debug_preferred_formatting_style: attachment
