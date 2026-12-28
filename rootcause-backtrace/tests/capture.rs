@@ -59,6 +59,14 @@ fn attaches_with_filter() {
     let report: Report = report!("message").attach_backtrace_with_filter(&filter);
     assert_eq!(functions(&report).len(), 1);
 
+    let mut filter = BacktraceFilter::DEFAULT;
+    filter.show_full_path = true;
+    let output = report!("message")
+        .attach_backtrace_with_filter(&filter)
+        .to_string();
+    assert!(output.contains("capture.rs"), "{output}");
+    assert!(!output.contains("[..]"), "{output}");
+
     let local: Report<_, _, Local> =
         Report::new_local_custom::<handlers::Display>("message").attach_backtrace();
     assert!(!functions(&local).is_empty());
