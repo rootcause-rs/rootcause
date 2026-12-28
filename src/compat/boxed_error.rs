@@ -3,22 +3,23 @@
 //! See the [`compat`](crate::compat) module for how to convert errors, and for
 //! what a conversion keeps.
 //!
-//! The boxed type depends on the thread safety of the report:
+//! The possible conversions depend on the thread safety of the report:
 //!
-//! | Report                             | Boxed error                      |
-//! | ---------------------------------- | -------------------------------- |
-//! | [`SendSync`] (the default)         | `Box<dyn Error + Send + Sync>`   |
-//! | [`Local`]                          | `Box<dyn Error>`                 |
+//! | Boxed error                    | From a report              | To a report    |
+//! | ------------------------------ | -------------------------- | -------------- |
+//! | `Box<dyn Error + Send + Sync>` | [`SendSync`] (the default) | [`SendSync`]   |
+//! | `Box<dyn Error>`               | [`SendSync`] or [`Local`]  | [`Local`]      |
 //!
-//! To return a [`SendSync`] report from a function that uses `Box<dyn Error>`,
-//! use [`Report::into_local`] first.
-//!
-//! In the other direction, a `Box<dyn Error>` is converted to a [`Local`]
-//! report. The `?` operator cannot convert that to the default [`Report`].
-//! Change the old function to return `Box<dyn Error + Send + Sync>`, or let the
-//! new one return a `Report<Dynamic, Mutable, Local>`. In that case, use
+//! The `?` operator cannot convert a [`Local`] report to the default [`Report`].
+//! If an old function returns a `Box<dyn Error>`, change it to return
+//! `Box<dyn Error + Send + Sync>`, or let the new function that calls it return a
+//! `Report<Dynamic, Mutable, Local>`. In that case, use
 //! [`local_context`](crate::prelude::ResultExt::local_context) instead of
 //! `context`.
+//!
+//! In a function that returns a `Box<dyn Error>`, the compiler cannot infer the
+//! thread safety of `Report::new(error)`. Use `report!(error)` or
+//! [`Report::new_sendsync`] instead.
 //!
 //! # Examples
 //!
@@ -31,18 +32,13 @@
 //!     Err(report!("The title is empty"))
 //! }
 //!
-//! fn publish() -> Result<(), Box<dyn Error + Send + Sync>> {
+//! fn publish() -> Result<(), Box<dyn Error>> {
 //!     validate()?;
 //!     Ok(())
 //! }
 //!
-//! fn publish_plain() -> Result<(), Box<dyn Error>> {
-//!     validate().map_err(Report::into_local)?;
-//!     Ok(())
-//! }
-//!
-//! assert!(publish().unwrap_err().to_string().contains("● The title is empty"));
-//! assert!(publish_plain().unwrap_err().to_string().contains("● The title is empty"));
+//! let error: Box<dyn Error> = publish().unwrap_err();
+//! assert!(error.to_string().contains("● The title is empty"));
 //! ```
 //!
 //! Storing the error instead of returning it:

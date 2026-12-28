@@ -23,8 +23,7 @@
 //!
 //! Use [`into_rootcause`] to convert an error, or a `Result` that contains one,
 //! to rootcause. In the other direction, the `?` operator converts a [`Report`]
-//! to an [`anyhow::Error`], an [`eyre::Report`] or a `Box<dyn Error + Send +
-//! Sync>`:
+//! to an [`anyhow::Error`], an [`eyre::Report`] or a `Box<dyn Error>`:
 //!
 //! ```
 //! # #[cfg(feature = "compat-anyhow1")] {
@@ -63,8 +62,6 @@
 //!
 //! - A [`Local`] report can only be converted to a
 //!   `Box<dyn Error>`.
-//! - To convert the default [`Report`] to a `Box<dyn Error>`, use
-//!   [`Report::into_local`] first.
 //! - For error-stack, `?` only works for one return type. See
 //!   [`error_stack08`].
 //!
@@ -206,9 +203,10 @@ pub mod eyre06;
 ///
 /// This is the type that other libraries see after a conversion from rootcause.
 /// Downcast an error to this type to get the report back. The type parameters
-/// have to match. The default is right for anyhow, eyre and `Box<dyn Error +
-/// Send + Sync>`. Use `ReportAsError<Dynamic, Local>` for a `Box<dyn Error>`,
-/// and `ReportAsError<C>` for a `Report<C>` that was converted to error-stack.
+/// have to match. The default is right for a [`Report`] that was converted to
+/// anyhow, eyre or a boxed error. Use `ReportAsError<Dynamic, Local>` for a
+/// [`Local`] report, and `ReportAsError<C>` for a `Report<C>` that was converted
+/// to error-stack.
 ///
 /// You can also create one with `ReportAsError::from(report)`, to pass a report
 /// to a function that requires an [`Error`](core::error::Error).
