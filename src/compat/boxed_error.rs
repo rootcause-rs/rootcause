@@ -16,7 +16,9 @@
 //! In the other direction, a `Box<dyn Error>` is converted to a [`Local`]
 //! report. The `?` operator cannot convert that to the default [`Report`].
 //! Change the old function to return `Box<dyn Error + Send + Sync>`, or let the
-//! new one return a `Report<Dynamic, Mutable, Local>`.
+//! new one return a `Report<Dynamic, Mutable, Local>`. In that case, use
+//! [`local_context`](crate::prelude::ResultExt::local_context) instead of
+//! `context`.
 //!
 //! # Examples
 //!

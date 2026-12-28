@@ -5,8 +5,10 @@
 //!
 //! To convert one function, change its return type to `Result<T, Report>`, and
 //! call [`into_rootcause`] on the results of functions that still use the other
-//! library. The [`anyhow_migration.rs`] example converts a small program in
-//! five steps.
+//! library. If both kinds of functions are in the same module, see [Using two
+//! libraries in one module](#using-two-libraries-in-one-module) for the
+//! imports. The [`anyhow_migration.rs`] example shows a small program at five
+//! stages of the conversion.
 //!
 //! | Module            | Converts to and from             | Feature                |
 //! | ----------------- | -------------------------------- | ---------------------- |
@@ -85,13 +87,38 @@
 //!
 //! # Using two libraries in one module
 //!
-//! If a module imports both `rootcause::prelude::*` and [`anyhow::Context`] or
-//! [`eyre::WrapErr`], most calls to `.context()` are ambiguous and do not
-//! compile. An import of `error_stack::ResultExt` hides the trait with the same
-//! name in the prelude, so `.context()` is not found.
+//! If both `rootcause::prelude::*` and [`anyhow::Context`] or [`eyre::WrapErr`]
+//! are in scope, most calls to `.context()` are ambiguous and do not compile.
+//! With `error_stack::ResultExt`, calls to `.attach()` are ambiguous, or the
+//! methods of rootcause are not found.
 //!
-//! In both cases, import the trait of the other library inside the functions
-//! that still use it.
+//! An import inside a function does not hide the imports of the module. Do not
+//! import any of these traits at the top of the module. Instead, import the one
+//! that you need inside each function:
+//!
+//! ```
+//! # #[cfg(feature = "compat-anyhow1")] {
+//! use std::fs;
+//!
+//! use rootcause::Report;
+//!
+//! fn old_read(path: &str) -> anyhow::Result<String> {
+//!     use anyhow::Context;
+//!
+//!     fs::read_to_string(path).context("Failed to read the settings")
+//! }
+//!
+//! fn new_start(path: &str) -> Result<String, Report> {
+//!     use rootcause::prelude::*;
+//!
+//!     let settings: String = old_read(path)
+//!         .into_rootcause()
+//!         .context("Failed to start")?;
+//!     Ok(settings)
+//! }
+//! # assert!(new_start("/missing").unwrap_err().to_string().contains("● Failed to start"));
+//! # }
+//! ```
 //!
 //! [`anyhow_migration.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/anyhow_migration.rs
 //! [`eyre::WrapErr`]: ::eyre::WrapErr
@@ -254,6 +281,9 @@ impl<C: ?Sized, T> From<ReportRef<'_, C, markers::Cloneable, T>> for ReportAsErr
 /// The `?` operator converts reports, and errors that implement
 /// [`Error`](core::error::Error), to a [`MainReport`]. For a `Box<dyn Error>`,
 /// and for the errors of other libraries, call [`into_rootcause`] first.
+///
+/// The attachments of a report from error-stack are not printed. See
+/// [`error_stack08`] for how to include them.
 ///
 /// [`into_rootcause`]: IntoRootcause::into_rootcause
 ///
