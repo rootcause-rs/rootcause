@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rootcause-backtrace`, `rootcause-tracing` and `rootcause-preformat` no longer require the exact same version of `rootcause`, but accept any semver-compatible version [#209](https://github.com/rootcause-rs/rootcause/issues/209).
 - Most public structs with public fields are now `#[non_exhaustive]`, so that fields can be added without a breaking change. The fields are still public. Use the new constructors for the formatting styles, and for `DefaultReportFormatter`, `BacktraceFilter`, `BacktraceCollector` and `SpanCollector` start from a preset or constructor and assign the fields you want to change [#146](https://github.com/rootcause-rs/rootcause/issues/146).
 - `AttachmentFormattingPlacement` and `BacktraceEntry` are now `#[non_exhaustive]` [#146](https://github.com/rootcause-rs/rootcause/issues/146).
-- `BacktraceCollector::new_from_env` in `rootcause-backtrace` now respects `RUST_BACKTRACE=0`, and does not capture backtraces. Set the new field `enabled` to `true` to capture them anyway. `attach_backtrace` still always captures one.
+- `BacktraceCollector::new_from_env` in `rootcause-backtrace` no longer captures backtraces if `RUST_BACKTRACE=0` is set. Set the new field `enabled` to `true` to capture them anyway. `attach_backtrace` still always captures one [#245](https://github.com/rootcause-rs/rootcause/pull/245).
 - `ReportMut::attach` and `ReportMut::attach_custom` are no longer `#[must_use]`, since they modify the report in place.
 
 ### Fixed
@@ -38,9 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rootcause-tracing` now shows span fields that are recorded after the span was created [#213](https://github.com/rootcause-rs/rootcause/issues/213).
 - `rootcause-tracing` no longer panics when a subscriber has more than one `RootcauseLayer` [#213](https://github.com/rootcause-rs/rootcause/issues/213).
 - `rootcause-backtrace` now recognizes the paths of the standard library and of dependencies on Windows, so that their frames are filtered and their paths shortened as on other platforms [#226](https://github.com/rootcause-rs/rootcause/issues/226).
-- `ROOTCAUSE_BACKTRACE` and `ROOTCAUSE_TRACING` now accept spaces around the options, such as `leafs, full_paths`. Previously, an option after a space was ignored.
-- `rootcause-backtrace` no longer exceeds `max_entry_count` by one entry in some cases.
-- `rootcause-preformat` now passes the parent report to attachment formatting hooks when it preformats a report.
+- `ROOTCAUSE_BACKTRACE` and `ROOTCAUSE_TRACING` now accept spaces around the options, such as `leafs, full_paths`. Previously, an option after a space was ignored [#246](https://github.com/rootcause-rs/rootcause/pull/246).
+- `rootcause-backtrace` no longer exceeds `max_entry_count` by one entry in some cases [#246](https://github.com/rootcause-rs/rootcause/pull/246).
+- `rootcause-preformat` now passes the parent report to attachment formatting hooks when it preformats a report [#246](https://github.com/rootcause-rs/rootcause/pull/246).
 - `rootcause-backtrace` no longer counts some omitted frames twice [#213](https://github.com/rootcause-rs/rootcause/issues/213).
 - `attach_backtrace` now respects `RUST_BACKTRACE=full` and `ROOTCAUSE_BACKTRACE=full_paths` [#213](https://github.com/rootcause-rs/rootcause/issues/213).
 - `report!` and `report_attachment!` now work when the context uses a name that is also used inside the macro, such as a type called `Wrap` [#213](https://github.com/rootcause-rs/rootcause/issues/213).

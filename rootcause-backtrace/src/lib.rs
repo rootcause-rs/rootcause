@@ -409,7 +409,8 @@ pub struct BacktraceCollector {
     /// Whether to capture backtraces.
     ///
     /// [`BacktraceCollector::new_from_env`] sets this to `false` if
-    /// `RUST_BACKTRACE=0` is set.
+    /// `RUST_BACKTRACE=0` is set. It has no effect on
+    /// [`attach_backtrace`](BacktraceExt::attach_backtrace).
     pub enabled: bool,
 
     /// Which frames are included.

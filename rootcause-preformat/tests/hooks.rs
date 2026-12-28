@@ -34,11 +34,14 @@ fn attachment_hook_gets_the_parent() {
         .expect("hooks are already installed");
 
     let report: Report = report!("message").attach(5_u32).attach(6_u32);
-    let preformatted = report.preformat();
-    assert!(preformatted.to_string().contains("6 at Some(2)"));
-    assert_eq!(preformatted.to_string(), report.to_string());
+    let nested: Report<&str> = report.context("outer").attach(7_u32);
+    let preformatted = nested.preformat();
+    let output = preformatted.to_string();
+    assert!(output.contains("6 at Some(2)") && output.contains("7 at Some(1)"));
+    assert_eq!(output, nested.to_string());
+    assert_eq!(format!("{preformatted:?}"), format!("{nested:?}"));
 
     // A single attachment has no parent
-    let attachment = report.attachments().get(1).unwrap().preformat();
-    assert_eq!(attachment.format_inner().to_string(), "5 at None");
+    let attachment = nested.attachments().get(1).unwrap().preformat();
+    assert_eq!(attachment.format_inner().to_string(), "7 at None");
 }
