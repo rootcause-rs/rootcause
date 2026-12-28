@@ -20,6 +20,9 @@ jobs:
         # The macOS jobs only run on main, on a schedule and when started manually.
         # GitHub often has no free Intel runner, and that blocked the merge queue.
         # Miri covers arm64 macOS before a merge.
+        #
+        # The arm64 runners have even less capacity, so we use Intel:
+        # https://github.com/actions/runner-images/issues/15291
         os: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-15-intel"]') }}
         rust: ["1.89", stable, beta]
 
