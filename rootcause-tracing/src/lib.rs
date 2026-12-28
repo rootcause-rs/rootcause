@@ -108,6 +108,11 @@
 //! filter to the whole subscriber, or use `tracing_subscriber::fmt()`, the
 //! spans that it disables are also missing from the reports.
 //!
+//! # Missing spans or values
+//!
+//! A report only contains the spans that were entered when it was created. Use
+//! `#[tracing::instrument]`, or enter the span yourself.
+//!
 //! The subscriber has to be based on [`Registry`], as in both of the examples
 //! above. If the layer is missing, the report shows the names of the spans, and
 //! the message "Span values missing. Was the RootcauseLayer installed

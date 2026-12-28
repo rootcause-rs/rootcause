@@ -46,14 +46,23 @@ This prints:
    ╰─
 ```
 
-Before you use this in a program, see the [documentation](https://docs.rs/rootcause-backtrace) for:
+By default, a release build does not contain the information that a backtrace needs, and the reports then have no backtrace at all. To include it, add this to your `Cargo.toml`:
 
-- **Release builds**: By default, they do not contain the information that a backtrace needs, and the reports have no backtrace.
+```toml
+[profile.release]
+strip = false
+debug = "line-tables-only"
+```
+
+Capturing a backtrace takes time, even if the report is never printed. Only programs that install the hook pay this cost, so a library should leave it to the program that uses it.
+
+See the [documentation](https://docs.rs/rootcause-backtrace) for:
+
 - **Private paths**: The paths in a backtrace can contain private information, such as your user name.
 - **Environment variables**: For example, `RUST_BACKTRACE=0` turns the hook off, and `RUST_BACKTRACE=full` shows more frames, with full paths.
 - **Single reports**: You can use `attach_backtrace` instead of the hook.
 
-If your program uses `tracing`, also consider [`rootcause-tracing`](https://docs.rs/rootcause-tracing). A backtrace shows which functions were called. The spans show what the program was doing, and with which values. You can use both at the same time.
+If your program uses `tracing`, also consider [`rootcause-tracing`](https://docs.rs/rootcause-tracing). A backtrace shows which functions were called. The spans show what the program was doing, and with which values, and they are cheaper to capture. You can use both at the same time.
 
 The supported Rust versions and the stability policy are the same as for [`rootcause`](https://github.com/rootcause-rs/rootcause#stability).
 
