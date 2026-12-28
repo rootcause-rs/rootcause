@@ -17,12 +17,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The macOS runners are slow to start, so pull requests skip them. They
-        # run in the merge queue instead.
-        #
-        # The arm64 macOS runners often have no capacity, so we use Intel:
-        # https://github.com/actions/runner-images/issues/15291
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-15-intel"]') }}
+        # The macOS jobs only run on main, on a schedule and when started manually.
+        # GitHub often has no free Intel runner, and that blocked the merge queue.
+        # Miri covers arm64 macOS before a merge.
+        os: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-15-intel"]') }}
         rust: ["1.89", stable, beta]
 
     runs-on: ${{ matrix.os }}
@@ -56,8 +54,8 @@ jobs:
       - name: Run docs
         run: cargo doc --no-deps -p rootcause -p rootcause-internals -p rootcause-backtrace -p rootcause-tracing -p rootcause-preformat --all-features
 
-  # A required check has to be reported on pull requests too, so the macOS jobs
-  # cannot be required directly. This job is required instead.
+  # This is the required check, so that the matrix can change without changing
+  # the settings of the repository.
   all-tests:
     needs: test
     if: always()
