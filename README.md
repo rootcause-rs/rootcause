@@ -236,20 +236,20 @@ These features are in separate crates, to keep the core library lightweight:
 
 ## Comparison with other libraries
 
-|                                        | anyhow             | error-stack                                                      | rootcause                                                      |
-| -------------------------------------- | ------------------ | ---------------------------------------------------------------- | -------------------------------------------------------------- |
-| Error type in the function signature   | No                 | Required                                                         | Optional                                                       |
-| Structure of a report                  | A chain of errors  | A tree where each context and each attachment is a separate node | A tree where each node has a context, attachments and children |
-| Finding the attachments of a context   | No attachments     | By walking the frames                                            | `node.attachments()`                                           |
-| Attachments, separate from the context | No                 | Yes                                                              | Yes                                                            |
-| Several errors in one report           | No                 | Yes                                                              | Yes                                                            |
-| Source location of each context        | No                 | Yes                                                              | Yes                                                            |
-| Backtraces                             | Yes                | Yes                                                              | With `rootcause-backtrace`                                     |
-| `tracing` spans                        | No                 | Yes                                                              | With `rootcause-tracing`                                       |
-| Serialization                          | With your own code | With `serde`, in a fixed format                                  | With your own code                                             |
-| Cloning                                | No                 | No                                                               | Yes                                                            |
-| Values that are not `Send + Sync`      | No                 | No                                                               | Yes                                                            |
-| Hooks                                  | No                 | Formatting                                                       | Creation and formatting                                        |
+|                                        | anyhow             | error-stack                      | rootcause                         |
+| -------------------------------------- | ------------------ | -------------------------------- | --------------------------------- |
+| Error type in the function signature   | No                 | Required                         | Optional                          |
+| Structure of a report                  | Chain of errors    | Tree of contexts and attachments | Tree of contexts with attachments |
+| Finding the attachments of a context   | No attachments     | By walking the frames            | `node.attachments()`              |
+| Attachments, separate from the context | No                 | Yes                              | Yes                               |
+| Several errors in one report           | No                 | Yes                              | Yes                               |
+| Source location of each context        | No                 | Yes                              | Yes                               |
+| Backtraces                             | Yes                | Yes                              | With `rootcause-backtrace`        |
+| `tracing` spans                        | No                 | Yes                              | With `rootcause-tracing`          |
+| Serialization                          | With your own code | With `serde`, in a fixed format  | With your own code                |
+| Cloning                                | No                 | No                               | Yes                               |
+| Values that are not `Send + Sync`      | No                 | No                               | Yes                               |
+| Hooks                                  | No                 | Formatting                       | Creation and formatting           |
 
 This compares anyhow 1.0, error-stack 0.8 and rootcause 1.0.
 
