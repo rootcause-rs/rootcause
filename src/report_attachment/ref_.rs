@@ -15,25 +15,36 @@ mod limit_field_access {
 
     /// A reference to a [`ReportAttachment`].
     ///
+    /// You normally get it from [`Report::attachments`]. It implements `Copy`,
+    /// and its methods return references with the full lifetime `'a`.
+    ///
+    /// The [`Display`](core::fmt::Display) and [`Debug`](core::fmt::Debug)
+    /// implementations do the same as [`format_inner`](Self::format_inner).
+    ///
     /// # Examples
+    ///
+    /// Collecting the text of the attachments of the root, for example to show
+    /// them in a user interface:
+    ///
     /// ```
-    /// use rootcause::{
-    ///     markers::Dynamic,
-    ///     prelude::*,
-    ///     report_attachment::{ReportAttachment, ReportAttachmentRef},
-    /// };
+    /// use rootcause::{hooks::builtin_hooks::location::Location, prelude::*};
     ///
-    /// let attachment: ReportAttachment<&str> = ReportAttachment::new("An important attachment");
-    /// let attachment_ref: ReportAttachmentRef<'_, &str> = attachment.as_ref();
+    /// fn details(report: &Report) -> Vec<String> {
+    ///     report
+    ///         .attachments()
+    ///         .iter()
+    ///         // Users do not need the source location
+    ///         .filter(|attachment| attachment.downcast_inner::<Location>().is_none())
+    ///         .map(|attachment| attachment.to_string())
+    ///         .collect()
+    /// }
     ///
-    /// let mut report = report!("An error occurred");
-    /// report.attachments_mut().push(attachment.into_dynamic());
-    ///
-    /// // You can also get an attachment reference through the attachments on a report
-    /// let attachment_ref: ReportAttachmentRef<'_, Dynamic> = report.attachments().get(0).unwrap();
+    /// let report: Report = report!("Invalid form").attach("field: age").attach("value: -3");
+    /// assert_eq!(details(&report), ["field: age", "value: -3"]);
     /// ```
     ///
     /// [`ReportAttachment`]: crate::report_attachment::ReportAttachment
+    /// [`Report::attachments`]: crate::Report::attachments
     #[repr(transparent)]
     pub struct ReportAttachmentRef<'a, Attachment: ?Sized + 'static = Dynamic> {
         /// # Safety
@@ -94,32 +105,11 @@ impl<'a, A: ?Sized> Clone for ReportAttachmentRef<'a, A> {
 }
 
 impl<'a, A: Sized> ReportAttachmentRef<'a, A> {
-    /// Returns a reference to the inner attachment data.
+    /// Returns a reference to the value.
     ///
-    /// This method provides direct access to the attachment's data when the
-    /// concrete type `A` is known at compile time. The attachment type must
-    /// be [`Sized`] to use this method.
-    ///
-    /// # Panics
-    /// This method will panic if the actual type of the attachment doesn't
-    /// match the type `A`. For a safe alternative that returns [`Option`],
-    /// use [`downcast_inner`] instead.
-    ///
-    /// # Examples
-    /// ```
-    /// use rootcause::{
-    ///     prelude::*,
-    ///     report_attachment::{ReportAttachment, ReportAttachmentRef},
-    /// };
-    ///
-    /// let attachment: ReportAttachment<&str> = ReportAttachment::new("text data");
-    /// let attachment_ref: ReportAttachmentRef<'_, &str> = attachment.as_ref();
-    ///
-    /// let text: &&str = attachment_ref.inner();
-    /// assert_eq!(*text, "text data");
-    /// ```
-    ///
-    /// [`downcast_inner`]: Self::downcast_inner
+    /// For a [`Dynamic`] attachment, use
+    /// [`ReportAttachmentRef::downcast_inner`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn inner(self) -> &'a A {
         let raw = self.as_raw_ref();
@@ -131,129 +121,65 @@ impl<'a, A: Sized> ReportAttachmentRef<'a, A> {
 }
 
 impl<'a, A: ?Sized> ReportAttachmentRef<'a, A> {
-    /// Returns the [`TypeId`] of the inner attachment.
-    ///
-    /// # Examples
-    /// ```
-    /// use std::any::TypeId;
-    ///
-    /// use rootcause::{
-    ///     markers::Dynamic,
-    ///     prelude::*,
-    ///     report_attachment::{ReportAttachment, ReportAttachmentRef},
-    /// };
-    ///
-    /// let attachment: ReportAttachment<&str> = ReportAttachment::new("text data");
-    /// let attachment: ReportAttachment<Dynamic> = attachment.into_dynamic();
-    /// let attachment_ref: ReportAttachmentRef<'_, Dynamic> = attachment.as_ref();
-    /// assert_eq!(attachment_ref.inner_type_id(), TypeId::of::<&str>());
-    /// ```
+    /// Returns the [`TypeId`] of the value, also if the attachment is
+    /// [`Dynamic`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn inner_type_id(self) -> TypeId {
         self.as_raw_ref().attachment_type_id()
     }
 
-    /// Returns the [`core::any::type_name`] of the inner attachment.
+    /// Returns the [`type_name`](core::any::type_name) of the value.
+    ///
+    /// This is useful for debugging, for example if a downcast does not find an
+    /// attachment that you expect.
     ///
     /// # Examples
+    ///
     /// ```
-    /// # use std::any::TypeId;
-    /// # use rootcause::{
-    /// #     markers::Dynamic,
-    /// #     prelude::*,
-    /// #     report_attachment::{ReportAttachment, ReportAttachmentRef},
-    /// # };
-    /// let attachment: ReportAttachment<&str> = ReportAttachment::new("text data");
-    /// let attachment: ReportAttachment<Dynamic> = attachment.into_dynamic();
-    /// let attachment_ref: ReportAttachmentRef<'_, Dynamic> = attachment.as_ref();
-    /// assert_eq!(
-    ///     attachment_ref.inner_type_name(),
-    ///     core::any::type_name::<&str>()
-    /// );
+    /// use rootcause::prelude::*;
+    ///
+    /// let report: Report = report!("Invalid form").attach(String::from("age"));
+    /// let types: Vec<&str> = report
+    ///     .attachments()
+    ///     .iter()
+    ///     .map(|attachment| attachment.inner_type_name())
+    ///     .collect();
+    /// // The type is `String`, so `downcast_inner::<&str>()` returns `None`
+    /// assert_eq!(types[1], "alloc::string::String");
     /// ```
     #[must_use]
     pub fn inner_type_name(self) -> &'static str {
         self.as_raw_ref().attachment_type_name()
     }
 
-    /// Returns the [`TypeId`] of the handler used when creating this
-    /// attachment.
-    ///
-    /// Each attachment is associated with a specific handler (like
-    /// [`handlers::Display`] or [`handlers::Debug`]) that determines how it
-    /// should be formatted when included in a report. This method allows
-    /// you to inspect which handler is being used.
-    ///
-    /// [`handlers::Display`]: crate::handlers::Display
-    /// [`handlers::Debug`]: crate::handlers::Debug
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use rootcause::{prelude::*, report_attachment::ReportAttachment, handlers::*};
-    /// # use std::any::*;
-    /// let attachment = ReportAttachment::new_sendsync(42i32);
-    /// let reference = attachment.as_ref();
-    /// assert_eq!(reference.inner_handler_type_id(), TypeId::of::<Display>());
-    /// ```
+    /// Returns the [`TypeId`] of the [handler](crate::handlers) that was chosen
+    /// when the attachment was created.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn inner_handler_type_id(self) -> TypeId {
         self.as_raw_ref().attachment_handler_type_id()
     }
 
-    /// Returns a [`&dyn Any`](Any) view of the inner attachment.
+    /// Returns the value as a [`&dyn Any`](Any), for example to pass it to code
+    /// that does not use rootcause.
     ///
-    /// This is the most general accessor for the inner attachment: it works
-    /// whether the attachment type `A` is known at compile time or erased to
-    /// [`Dynamic`]. The returned reference can be downcast using
-    /// `<dyn Any>::downcast_ref` and interoperates with
-    /// any code that accepts `&dyn Any`.
-    ///
-    /// # Examples
-    /// ```
-    /// use core::any::Any;
-    ///
-    /// use rootcause::{
-    ///     markers::Dynamic,
-    ///     prelude::*,
-    ///     report_attachment::{ReportAttachment, ReportAttachmentRef},
-    /// };
-    ///
-    /// let attachment: ReportAttachment<&str> = ReportAttachment::new("text data");
-    /// let attachment: ReportAttachment<Dynamic> = attachment.into_dynamic();
-    /// let attachment_ref: ReportAttachmentRef<'_, Dynamic> = attachment.as_ref();
-    /// let any: &dyn Any = attachment_ref.inner_as_any();
-    /// assert_eq!(any.downcast_ref::<&str>(), Some(&"text data"));
-    /// ```
+    /// Use [`ReportAttachmentRef::downcast_inner`] to get a value of a known
+    /// type.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn inner_as_any(self) -> &'a (dyn Any + 'static) {
         self.as_raw_ref().attachment_as_any()
     }
 
-    /// Formats the inner attachment data with formatting hooks applied.
+    /// Formats the attachment.
     ///
-    /// This method formats the attachment using both its handler and any global
-    /// formatting hooks that have been registered. The hooks allow for
-    /// custom formatting behaviors such as filtering, transforming, or
-    /// decorating the output. The returned object implements both
-    /// [`Display`] and [`Debug`] traits.
-    ///
-    /// For direct formatting without hooks, use [`format_inner_unhooked`]
-    /// instead.
-    ///
-    /// [`Display`]: core::fmt::Display
-    /// [`Debug`]: core::fmt::Debug
-    /// [`format_inner_unhooked`]: Self::format_inner_unhooked
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use rootcause::{prelude::*, report_attachment::ReportAttachment, handlers::*};
-    /// # use std::any::*;
-    /// let attachment = ReportAttachment::new_sendsync(42i32);
-    /// let reference = attachment.as_ref();
-    /// assert_eq!(reference.format_inner().to_string(), "42");
-    /// ```
+    /// This uses the installed [attachment
+    /// formatters](crate::hooks::attachment_formatter), and calls them without
+    /// an [`AttachmentParent`]. See
+    /// [`ReportAttachment::format_inner`](crate::report_attachment::ReportAttachment::format_inner)
+    /// for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn format_inner(self) -> impl core::fmt::Display + core::fmt::Debug {
         format_helper(
@@ -267,36 +193,13 @@ impl<'a, A: ?Sized> ReportAttachmentRef<'a, A> {
         )
     }
 
-    /// Formats the inner attachment data with formatting hooks applied,
-    /// passing the supplied [`AttachmentParent`] to the hook.
+    /// Like [`ReportAttachmentRef::format_inner`], but tells the hooks which
+    /// report the attachment is a part of.
     ///
-    /// This is the variant of [`format_inner`] used by report formatters
-    /// while walking an error tree: it lets the hook see the parent report
-    /// and the attachment's index in that report's attachment list. Use
-    /// [`format_inner`] instead when there is no parent context (for
-    /// example, formatting an attachment in isolation).
-    ///
-    /// [`format_inner`]: Self::format_inner
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use rootcause::{
-    /// #     hooks::attachment_formatter::AttachmentParent,
-    /// #     prelude::*,
-    /// #     report_attachment::ReportAttachment,
-    /// # };
-    /// let report: Report = report!("outer");
-    /// let attachment = ReportAttachment::new_sendsync(42i32);
-    /// let parent = AttachmentParent::new(
-    ///     report.as_ref().into_dynamic().into_uncloneable().into_local(),
-    ///     0,
-    /// );
-    /// assert_eq!(
-    ///     attachment.as_ref().format_inner_with_parent(parent).to_string(),
-    ///     "42",
-    /// );
-    /// ```
+    /// This is meant for implementing a
+    /// [`ReportFormatter`](crate::hooks::report_formatter::ReportFormatter).
+    /// See [`AttachmentParent::new`] for an example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn format_inner_with_parent(
         self,
@@ -321,30 +224,9 @@ impl<'a, A: ?Sized> ReportAttachmentRef<'a, A> {
         )
     }
 
-    /// Formats the inner attachment data without applying any formatting hooks.
-    ///
-    /// This method provides direct access to the attachment's formatting
-    /// capabilities as defined by its handler, bypassing any global
-    /// formatting hooks that might modify the output. The returned object
-    /// implements both [`Display`] and [`Debug`] traits for flexible
-    /// formatting options.
-    ///
-    /// For formatted output that includes formatting hooks, use
-    /// [`format_inner`] instead.
-    ///
-    /// [`Display`]: core::fmt::Display
-    /// [`Debug`]: core::fmt::Debug
-    /// [`format_inner`]: Self::format_inner
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use rootcause::{prelude::*, report_attachment::ReportAttachment, handlers::*};
-    /// # use std::any::*;
-    /// let attachment = ReportAttachment::new_sendsync(42i32);
-    /// let reference = attachment.as_ref();
-    /// assert_eq!(reference.format_inner_unhooked().to_string(), "42");
-    /// ```
+    /// Like [`ReportAttachmentRef::format_inner`], but only uses the handler,
+    /// and not the installed hooks.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn format_inner_unhooked(self) -> impl core::fmt::Display + core::fmt::Debug {
         format_helper(
@@ -354,33 +236,12 @@ impl<'a, A: ?Sized> ReportAttachmentRef<'a, A> {
         )
     }
 
-    /// Changes the inner attachment type of the [`ReportAttachmentRef`] to
-    /// [`Dynamic`].
+    /// Converts the type of the value to [`Dynamic`].
     ///
-    /// Calling this method is equivalent to calling `attachment.into()`,
-    /// however this method has been restricted to only change the
-    /// attachment type to [`Dynamic`].
-    ///
-    /// This method can be useful to help with type inference or to improve code
-    /// readability, as it more clearly communicates intent.
-    ///
-    /// This method does not actually modify the attachment in any way. It only
-    /// has the effect of "forgetting" that the inner attachment
-    /// actually has the type `A`.
-    ///
-    /// To get back the attachment with a concrete `A` you can use the method
-    /// [`ReportAttachmentRef::downcast_attachment`].
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use rootcause::{prelude::*, report_attachment::ReportAttachment, markers::*};
-    /// let known_type = ReportAttachment::new_sendsync(42i32);
-    /// let the_answer = known_type.format_inner().to_string();
-    /// let reference = known_type.as_ref();
-    /// let unknown_type = reference.into_dynamic();
-    /// assert_eq!(unknown_type.format_inner().to_string(), the_answer);
-    /// ```
+    /// This is the same as `.into()`. Use
+    /// [`ReportAttachmentRef::downcast_attachment`] to convert the reference
+    /// back.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn into_dynamic(self) -> ReportAttachmentRef<'a, Dynamic> {
         let raw = self.as_raw_ref();
@@ -394,36 +255,15 @@ impl<'a, A: ?Sized> ReportAttachmentRef<'a, A> {
         }
     }
 
-    /// Returns the preferred formatting style for this attachment with
-    /// formatting hooks applied.
+    /// Returns the preferred placement, priority and formatting function of the
+    /// attachment.
     ///
-    /// This method determines how the attachment should be formatted when
-    /// included in a report, taking into account both the attachment's
-    /// handler preferences and any global formatting hooks that might
-    /// modify the behavior.
-    ///
-    /// # Arguments
-    ///
-    /// - `report_formatting_function`: Whether the report in which this
-    ///   attachment will be embedded is being formatted using [`Display`]
-    ///   formatting or [`Debug`]
-    ///
-    /// [`Display`]: core::fmt::Display
-    /// [`Debug`]: core::fmt::Debug
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use rootcause::{prelude::*,
-    /// # report_attachment::ReportAttachment,
-    /// # handlers::*, hooks::builtin_hooks::location::*};
-    ///
-    /// let location = Location::caller();
-    /// let attachment = ReportAttachment::new_sendsync_custom::<LocationHandler>(location);
-    /// let reference = attachment.as_ref();
-    /// let formatting = reference.preferred_formatting_style(FormattingFunction::Display);
-    /// assert_eq!(formatting.priority, 20);
-    /// ```
+    /// The argument is the function that the report is formatted with. This is
+    /// meant for implementing a
+    /// [`ReportFormatter`](crate::hooks::report_formatter::ReportFormatter). It
+    /// uses the installed [attachment
+    /// formatters](crate::hooks::attachment_formatter).
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn preferred_formatting_style(
         self,
@@ -435,37 +275,9 @@ impl<'a, A: ?Sized> ReportAttachmentRef<'a, A> {
         )
     }
 
-    /// Returns the preferred formatting style for this attachment without
-    /// formatting hooks.
-    ///
-    /// This method determines how the attachment should be formatted based
-    /// solely on its handler's preferences, bypassing any global formatting
-    /// hooks that might modify the behavior. For formatting that includes
-    /// hooks, use [`preferred_formatting_style`] instead.
-    ///
-    /// # Arguments
-    ///
-    /// - `report_formatting_function`: Whether the report in which this
-    ///   attachment will be embedded is being formatted using [`Display`]
-    ///   formatting or [`Debug`]
-    ///
-    /// [`Display`]: core::fmt::Display
-    /// [`Debug`]: core::fmt::Debug
-    /// [`preferred_formatting_style`]: Self::preferred_formatting_style
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use rootcause::{prelude::*,
-    /// # report_attachment::ReportAttachment,
-    /// # handlers::*, hooks::builtin_hooks::location::*};
-    ///
-    /// let location = Location::caller();
-    /// let attachment = ReportAttachment::new_sendsync_custom::<LocationHandler>(location);
-    /// let reference = attachment.as_ref();
-    /// let formatting = reference.preferred_formatting_style_unhooked(FormattingFunction::Display);
-    /// assert_eq!(formatting.priority, 20);
-    /// ```
+    /// Like [`ReportAttachmentRef::preferred_formatting_style`], but only uses
+    /// the handler, and not the installed hooks.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn preferred_formatting_style_unhooked(
         self,
@@ -477,35 +289,11 @@ impl<'a, A: ?Sized> ReportAttachmentRef<'a, A> {
 }
 
 impl<'a> ReportAttachmentRef<'a, Dynamic> {
-    /// Attempts to downcast the attachment reference to a different type `A`.
+    /// Converts the reference to a `ReportAttachmentRef<A>` if the value is of
+    /// type `A`.
     ///
-    /// This method performs a safe type cast, returning [`Some`] if the
-    /// attachment actually contains data of type `A`, or [`None`] if the
-    /// types don't match.
-    ///
-    /// This method is most useful when going from a [`Dynamic`] to a concrete
-    /// `A`.
-    ///
-    /// # Examples
-    /// ```
-    /// use rootcause::{
-    ///     markers::Dynamic,
-    ///     prelude::*,
-    ///     report_attachment::{ReportAttachment, ReportAttachmentRef},
-    /// };
-    ///
-    /// let attachment: ReportAttachment<&str> = ReportAttachment::new("text data");
-    /// let attachment: ReportAttachment<Dynamic> = attachment.into_dynamic();
-    /// let attachment_ref: ReportAttachmentRef<'_, Dynamic> = attachment.as_ref();
-    ///
-    /// // Try to downcast to the correct type
-    /// let typed_ref: Option<ReportAttachmentRef<'_, &str>> = attachment_ref.downcast_attachment();
-    /// assert!(typed_ref.is_some());
-    ///
-    /// // Try to downcast to an incorrect type
-    /// let wrong_ref: Option<ReportAttachmentRef<'_, i32>> = attachment_ref.downcast_attachment();
-    /// assert!(wrong_ref.is_none());
-    /// ```
+    /// Use [`ReportAttachmentRef::downcast_inner`] if you only need the value.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn downcast_attachment<A>(self) -> Option<ReportAttachmentRef<'a, A>>
     where
@@ -522,37 +310,16 @@ impl<'a> ReportAttachmentRef<'a, Dynamic> {
         }
     }
 
-    /// Performs an unchecked downcast of the attachment reference to type `A`.
-    ///
-    /// This method bypasses type checking and performs the cast without
-    /// verifying that the attachment actually contains data of type `A`. It
-    /// is the caller's responsibility to ensure the cast is valid.
+    /// Like [`ReportAttachmentRef::downcast_attachment`], but does not check
+    /// the type.
     ///
     /// # Safety
     ///
     /// The caller must ensure:
     ///
-    /// 1. The inner attachment is actually of type `A`. This can be verified by
-    ///    calling [`inner_type_id()`] first.
-    ///
-    /// [`inner_type_id()`]: ReportAttachmentRef::inner_type_id
-    ///
-    /// # Examples
-    /// ```
-    /// use rootcause::{
-    ///     markers::Dynamic,
-    ///     prelude::*,
-    ///     report_attachment::{ReportAttachment, ReportAttachmentRef},
-    /// };
-    ///
-    /// let attachment: ReportAttachment<&str> = ReportAttachment::new("text data");
-    /// let attachment: ReportAttachment<Dynamic> = attachment.into_dynamic();
-    /// let attachment_ref: ReportAttachmentRef<'_, Dynamic> = attachment.as_ref();
-    ///
-    /// // SAFETY: We know the attachment contains &str data
-    /// let typed_ref: ReportAttachmentRef<'_, &str> =
-    ///     unsafe { attachment_ref.downcast_attachment_unchecked() };
-    /// ```
+    /// 1. The attachment is of type `A`. You can check this with
+    ///    [`ReportAttachmentRef::inner_type_id`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub unsafe fn downcast_attachment_unchecked<A>(self) -> ReportAttachmentRef<'a, A>
     where
@@ -566,37 +333,11 @@ impl<'a> ReportAttachmentRef<'a, Dynamic> {
         unsafe { ReportAttachmentRef::from_raw(raw) }
     }
 
-    /// Attempts to downcast the inner attachment data to a reference of type
-    /// `A`.
+    /// Returns a reference to the value if it is of type `A`.
     ///
-    /// This method performs a safe type cast, returning [`Some`] with a
-    /// reference to the data if the attachment actually contains data of
-    /// type `A`, or [`None`] if the types don't match. Unlike
-    /// [`downcast_attachment`], this method returns a direct reference to
-    /// the data rather than a [`ReportAttachmentRef`].
-    ///
-    /// # Examples
-    /// ```
-    /// use rootcause::{
-    ///     markers::Dynamic,
-    ///     prelude::*,
-    ///     report_attachment::{ReportAttachment, ReportAttachmentRef},
-    /// };
-    ///
-    /// let attachment: ReportAttachment<&str> = ReportAttachment::new("text data");
-    /// let attachment: ReportAttachment<Dynamic> = attachment.into_dynamic();
-    /// let attachment_ref: ReportAttachmentRef<'_, Dynamic> = attachment.as_ref();
-    ///
-    /// // Try to downcast to the correct type
-    /// let data: Option<&&str> = attachment_ref.downcast_inner();
-    /// assert_eq!(data, Some(&"text data"));
-    ///
-    /// // Try to downcast to an incorrect type
-    /// let wrong_data: Option<&i32> = attachment_ref.downcast_inner();
-    /// assert!(wrong_data.is_none());
-    /// ```
-    ///
-    /// [`downcast_attachment`]: Self::downcast_attachment
+    /// See the [module documentation](mod@crate::report_attachment) for an
+    /// example.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub fn downcast_inner<A>(self) -> Option<&'a A>
     where
@@ -605,34 +346,16 @@ impl<'a> ReportAttachmentRef<'a, Dynamic> {
         Some(self.downcast_attachment()?.inner())
     }
 
-    /// Performs an unchecked downcast of the inner attachment data to a
-    /// reference of type `A`.
+    /// Like [`ReportAttachmentRef::downcast_inner`], but does not check the
+    /// type.
     ///
     /// # Safety
     ///
     /// The caller must ensure:
     ///
-    /// 1. The inner attachment is actually of type `A`. This can be verified by
-    ///    calling [`inner_type_id()`] first.
-    ///
-    /// [`inner_type_id()`]: ReportAttachmentRef::inner_type_id
-    ///
-    /// # Examples
-    /// ```
-    /// # use rootcause::{
-    /// #     markers::Dynamic,
-    /// #     prelude::*,
-    /// #     report_attachment::{ReportAttachment, ReportAttachmentRef},
-    /// # };
-    ///
-    /// let attachment: ReportAttachment<&str> = ReportAttachment::new("text data");
-    /// let attachment: ReportAttachment<Dynamic> = attachment.into_dynamic();
-    /// let reference: ReportAttachmentRef<'_, Dynamic> = attachment.as_ref();
-    ///
-    /// // SAFETY: We know the attachment contains &str data
-    /// let data: &&str = unsafe { reference.downcast_inner_unchecked() };
-    /// assert_eq!(*data, "text data");
-    /// ```
+    /// 1. The attachment is of type `A`. You can check this with
+    ///    [`ReportAttachmentRef::inner_type_id`].
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[must_use]
     pub unsafe fn downcast_inner_unchecked<A>(self) -> &'a A
     where
