@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added a compatibility module for error-stack v0.8 (behind the `compat-error-stack08` feature flag) [#191](https://github.com/rootcause-rs/rootcause/pull/191).
 - `MainReport` now implements `From` for all errors, so `?` can be used on any error in a `main` function that returns `Result<(), MainReport>` [#198](https://github.com/rootcause-rs/rootcause/pull/198).
 - `ReportAttachmentRef::format_inner_with_parent` for formatting an attachment with parent-report context. [#163](https://github.com/rootcause-rs/rootcause/pull/163).
+- `From<Report>` for `Box<dyn Error>`, so that `?`, `bail!` and `.context()` work with the default `Report` in functions that return a `Box<dyn Error>`. Previously this only worked for `Box<dyn Error + Send + Sync>`.
 - Constructors and `with_*` methods for `ContextFormattingStyle` and `AttachmentFormattingStyle`, and `AttachmentParent::new` [#146](https://github.com/rootcause-rs/rootcause/issues/146).
 
 ### Changed
