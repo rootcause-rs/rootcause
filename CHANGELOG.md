@@ -90,6 +90,7 @@ Hooks and the `RootcauseLayer` are also separate for each version. Hooks that ar
 - `ROOTCAUSE_BACKTRACE` and `ROOTCAUSE_TRACING` now accept spaces around the options, such as `leafs, full_paths`. Previously, an option after a space was ignored [#246](https://github.com/rootcause-rs/rootcause/pull/246).
 - `rootcause-backtrace` no longer exceeds `max_entry_count` by one entry in some cases [#246](https://github.com/rootcause-rs/rootcause/pull/246).
 - `rootcause-preformat` now passes the parent report to attachment formatting hooks when it preformats a report [#246](https://github.com/rootcause-rs/rootcause/pull/246).
+- `rootcause-backtrace` now recognizes the paths that Cargo's `trim-paths` setting produces, so that frames are still filtered and paths shortened [#251](https://github.com/rootcause-rs/rootcause/pull/251).
 - `rootcause-backtrace` no longer counts some omitted frames twice [#213](https://github.com/rootcause-rs/rootcause/issues/213).
 - `attach_backtrace` now respects `RUST_BACKTRACE=full` and `ROOTCAUSE_BACKTRACE=full_paths` [#213](https://github.com/rootcause-rs/rootcause/issues/213).
 - `report!` and `report_attachment!` now work when the context uses a name that is also used inside the macro, such as a type called `Wrap` [#213](https://github.com/rootcause-rs/rootcause/issues/213).

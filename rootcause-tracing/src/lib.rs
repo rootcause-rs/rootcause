@@ -111,7 +111,9 @@
 //! # Missing spans or values
 //!
 //! A report only contains the spans that were entered when it was created. Use
-//! `#[tracing::instrument]`, or enter the span yourself.
+//! `#[tracing::instrument]`, or enter the span yourself. The subscriber must also
+//! not disable the span: by default, `tracing_subscriber::fmt()` disables spans
+//! below the level `INFO`.
 //!
 //! The subscriber has to be based on [`Registry`], as in both of the examples
 //! above. If the layer is missing, the report shows the names of the spans, and
