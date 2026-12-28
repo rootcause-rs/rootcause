@@ -49,12 +49,12 @@
 //!
 //! # Choosing a method
 //!
-//! | Method                         | Preformats                     | Result                                      |
-//! | ------------------------------ | ------------------------------ | ------------------------------------------- |
-//! | [`preformat`]                  | The whole report               | A new report                                |
-//! | [`preformat`][attachment]      | A single attachment            | A new attachment                            |
-//! | [`context_transform_nested`]   | Only the context at the root   | A new context, with the old one as a child  |
-//! | [`preformat_root`]             | Only the context at the root   | The context, and the report without it      |
+//! | Method                       | Preformats                   | Result                                                       |
+//! | ---------------------------- | ---------------------------- | ------------------------------------------------------------ |
+//! | [`preformat`]                | The whole report             | A new report                                                 |
+//! | [`preformat`][attachment]    | A single attachment          | A new attachment                                             |
+//! | [`context_transform_nested`] | Only the context at the root | A new context, with the old one as a child                   |
+//! | [`preformat_root`]           | Only the context at the root | The original context, and the report with a preformatted one |
 //!
 //! If your own error type contains the original error, such as
 //! `BackupError::Write(io::Error)`, use [`context_transform_nested`]. It moves

@@ -14,7 +14,7 @@ use rootcause::{
 
 /// A context that only contains the output of the original one.
 ///
-/// It is created by [`preformat`](crate::PreformatReportExt::preformat). It
+/// It is created by the [methods of this crate](crate#choosing-a-method). It
 /// contains the output for `{}` and `{:?}`, the preferred formatting style, and
 /// the output of the [sources](core::error::Error::source).
 #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
@@ -102,8 +102,10 @@ impl core::error::Error for PreformattedSource {
 
 /// An attachment that only contains the output of the original one.
 ///
-/// It is created by [`preformat`](crate::PreformatReportExt::preformat). It
-/// contains the output for `{}` and `{:?}`, and the preferred formatting style.
+/// It is created when you preformat a
+/// [report](crate::PreformatReportExt::preformat) or a [single
+/// attachment](crate::PreformatAttachmentExt::preformat). It contains the output
+/// for `{}` and `{:?}`, and the preferred formatting style.
 #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub struct PreformattedAttachment {
     original_type_id: TypeId,

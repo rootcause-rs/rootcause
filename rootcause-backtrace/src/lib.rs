@@ -107,12 +107,14 @@
 //! debug = "line-tables-only"
 //! ```
 //!
+//! # Private paths
+//!
 //! The paths in a backtrace can contain private information, such as your user
 //! name. Only the paths of the standard library and of dependencies from a
 //! registry such as crates.io are shortened, and not if full paths are enabled.
 //! The paths of your own code, and of git and path dependencies, are shown in
 //! full. To replace the private parts of all paths, set this variable when you
-//! build:
+//! build, in the root directory of your project:
 //!
 //! ```sh
 //! export RUSTFLAGS="--remap-path-prefix=$HOME=/home/user --remap-path-prefix=$PWD=/build"
@@ -120,8 +122,9 @@
 //!
 //! # Choosing the frames
 //!
-//! By default, a backtrace has at most 20 entries, and leaves out the frames of
-//! the standard library and of tokio. Use a [`BacktraceFilter`] to change this:
+//! By default, a backtrace has at most 20 entries. Several consecutive frames of
+//! the standard library or of tokio are replaced with a note, but a single one
+//! between other frames is still shown. Use a [`BacktraceFilter`] to change this:
 //!
 //! ```
 //! use rootcause_backtrace::BacktraceCollector;
@@ -133,6 +136,9 @@
 //!     collector.filter.skipped_middle_crates = &["std", "core", "alloc", "tokio", "hyper"];
 //! }
 //! ```
+//!
+//! This only changes the hook. For a single report, use
+//! [`attach_backtrace_with_filter`](BacktraceExt::attach_backtrace_with_filter).
 
 use std::{borrow::Cow, fmt, panic::Location, sync::OnceLock};
 
@@ -236,7 +242,7 @@ pub struct FramePath {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct FramePrefix {
-    /// The kind of prefix used to identify this prefix.
+    /// Which kind of path this is.
     ///
     /// Examples: `"RUST_SRC"` for Rust standard library paths,
     /// `"CARGO"` for Cargo registry crate paths,
@@ -244,8 +250,7 @@ pub struct FramePrefix {
     pub prefix_kind: &'static str,
     /// The full prefix path that was removed from the original path.
     ///
-    /// Example: `"/home/user/.cargo/registry/src/index.crates.
-    /// io-1949cf8c6b5b557f"`
+    /// Example: `"/home/user/.cargo/registry/src/example.com-1949cf8c6b5b557f"`
     pub prefix: String,
     /// The remaining path after the prefix was removed.
     ///
