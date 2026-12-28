@@ -621,6 +621,28 @@ const fn get_rootcause_backtrace_matcher(file: &'static str) -> Option<(&'static
     Some((matcher_prefix, crate_start))
 }
 
+/// Splits the path before the crate directory, if it belongs to the crate of the
+/// matcher.
+fn split_rootcause_path(
+    path: &str,
+    crate_name: &'static str,
+    matcher: Option<(&str, usize)>,
+) -> Option<(&'static str, FramePrefix)> {
+    let (src_directory, crate_start) = matcher?;
+    if !path.starts_with(src_directory) {
+        return None;
+    }
+    Some((
+        crate_name,
+        FramePrefix {
+            prefix_kind: "ROOTCAUSE",
+            // Without the separator, if there is one
+            prefix: path[..crate_start.saturating_sub(1)].to_string(),
+            suffix: path[crate_start..].to_string(),
+        },
+    ))
+}
+
 const ROOTCAUSE_BACKTRACE_MATCHER: Option<(&str, usize)> =
     get_rootcause_backtrace_matcher(Location::caller().file());
 const ROOTCAUSE_MATCHER: Option<(&str, usize)> =
@@ -829,12 +851,19 @@ fn match_std_library_path(path: &str) -> Option<(&'static str, usize)> {
 ///   Cargo's `trim-paths` replaces the first one with. The registry id is opaque.
 ///   Cargo does not guarantee this format, so it may change.
 fn match_cargo_registry_path(path: &str) -> Option<(&str, usize)> {
-    if let Some(after_registry) = path.strip_prefix("/cargo/registry/") {
-        let (_, crate_path) = after_registry.split_once('/')?;
-        let crate_name = match_crate_directory(crate_path)?;
-        return Some((crate_name, path.len() - crate_path.len()));
-    }
+    // `CARGO_HOME` can be `/cargo`, so the first form can also start with
+    // `/cargo/registry/`
+    match_untrimmed_registry_path(path).or_else(|| match_trimmed_registry_path(path))
+}
 
+fn match_trimmed_registry_path(path: &str) -> Option<(&str, usize)> {
+    let after_registry = path.strip_prefix("/cargo/registry/")?;
+    let (_, after_id) = after_registry.split_once('/')?;
+    let crate_name = match_crate_directory(after_id)?;
+    Some((crate_name, path.len() - after_id.len()))
+}
+
+fn match_untrimmed_registry_path(path: &str) -> Option<(&str, usize)> {
     let (_, after_registry) = path.split_once("/registry/src/")?;
 
     // Consume the "{index}-{16-hex-char}" directory component.
@@ -921,40 +950,19 @@ impl FramePath {
                     suffix: suffix.to_string(),
                 }),
             }
-        } else if let Some((rootcause_matcher_prefix, rootcause_crate_start)) = ROOTCAUSE_MATCHER
-            && path_str.starts_with(rootcause_matcher_prefix)
+        } else if let Some((crate_name, split_path)) =
+            split_rootcause_path(&path_str, "rootcause", ROOTCAUSE_MATCHER).or_else(|| {
+                split_rootcause_path(
+                    &path_str,
+                    "rootcause-backtrace",
+                    ROOTCAUSE_BACKTRACE_MATCHER,
+                )
+            })
         {
-            let raw_path = path.to_str_lossy().into_owned();
-            let (prefix, suffix) = (
-                &path_str[..rootcause_crate_start.saturating_sub(1)],
-                &path_str[rootcause_crate_start..],
-            );
             Self {
-                raw_path,
-                split_path: Some(FramePrefix {
-                    prefix_kind: "ROOTCAUSE",
-                    prefix: prefix.to_string(),
-                    suffix: suffix.to_string(),
-                }),
-                crate_name: Some(Cow::Borrowed("rootcause")),
-            }
-        } else if let Some((rootcause_matcher_prefix, rootcause_crate_start)) =
-            ROOTCAUSE_BACKTRACE_MATCHER
-            && path_str.starts_with(rootcause_matcher_prefix)
-        {
-            let raw_path = path.to_str_lossy().into_owned();
-            let (prefix, suffix) = (
-                &path_str[..rootcause_crate_start.saturating_sub(1)],
-                &path_str[rootcause_crate_start..],
-            );
-            Self {
-                raw_path,
-                split_path: Some(FramePrefix {
-                    prefix_kind: "ROOTCAUSE",
-                    prefix: prefix.to_string(),
-                    suffix: suffix.to_string(),
-                }),
-                crate_name: Some(Cow::Borrowed("rootcause-backtrace")),
+                raw_path: path.to_str_lossy().into_owned(),
+                split_path: Some(split_path),
+                crate_name: Some(Cow::Borrowed(crate_name)),
             }
         } else {
             let raw_path = path.to_str_lossy().into_owned();
@@ -1191,6 +1199,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rootcause_path_is_split() {
+        for (lib, path, prefix, suffix) in [
+            (
+                "/cargo/deps/rootcause-1.0.0/src/lib.rs",
+                "/cargo/deps/rootcause-1.0.0/src/hooks/mod.rs",
+                "/cargo/deps",
+                "rootcause-1.0.0/src/hooks/mod.rs",
+            ),
+            (
+                "rootcause/src/lib.rs",
+                "rootcause/src/hooks/mod.rs",
+                "",
+                "rootcause/src/hooks/mod.rs",
+            ),
+        ] {
+            let matcher = get_rootcause_backtrace_matcher(lib);
+            let (crate_name, split) = split_rootcause_path(path, "rootcause", matcher).unwrap();
+            assert_eq!(crate_name, "rootcause");
+            assert_eq!(split.prefix, prefix);
+            assert_eq!(split.suffix, suffix);
+            assert!(split_rootcause_path("/app/src/main.rs", "rootcause", matcher).is_none());
+        }
+    }
+
+    #[test]
+    fn own_path_is_recognized() {
+        // The path is only `src/lib.rs` if the tests run in the package directory
+        if ROOTCAUSE_BACKTRACE_MATCHER.is_some() {
+            let path = BytesOrWideString::Bytes(file!().as_bytes());
+            let crate_name = FramePath::new(path).crate_name;
+            assert_eq!(crate_name.as_deref(), Some("rootcause-backtrace"));
+        }
+    }
+
     // ── match_cargo_registry_path ─────────────────────────────────────────────
 
     #[test]
@@ -1223,6 +1266,23 @@ mod tests {
         let (name, pos) = match_cargo_registry_path(path).unwrap();
         assert_eq!(name, "tokio-util");
         assert_eq!(&path[pos..], "tokio-util-0.7.13/src/lib.rs");
+    }
+
+    #[test]
+    fn cargo_path_untrimmed_in_cargo_directory() {
+        let path = "/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.210/src/lib.rs";
+        let (name, pos) = match_cargo_registry_path(path).unwrap();
+        assert_eq!(name, "serde");
+        assert_eq!(&path[pos..], "serde-1.0.210/src/lib.rs");
+    }
+
+    #[test]
+    fn crate_directory_with_dots_and_nested_src() {
+        assert_eq!(match_crate_directory("a-1.0.0/src/x/src/b.rs"), Some("a"));
+        assert_eq!(
+            match_crate_directory("a-1.0.0-alpha.1/src/lib.rs"),
+            Some("a")
+        );
     }
 
     #[test]
