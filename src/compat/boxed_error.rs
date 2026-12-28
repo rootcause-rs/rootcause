@@ -341,6 +341,14 @@ impl<C: ?Sized, O> From<Report<C, O, SendSync>> for Box<dyn Error + Send + Sync>
     }
 }
 
+// Without this, `?` cannot convert the default `Report` in a function that
+// returns a `Box<dyn Error>`
+impl<C: ?Sized, O> From<Report<C, O, SendSync>> for Box<dyn Error> {
+    fn from(report: Report<C, O, SendSync>) -> Self {
+        report.into_boxed_error()
+    }
+}
+
 impl<C: ?Sized, O> From<Report<C, O, Local>> for Box<dyn Error> {
     fn from(report: Report<C, O, Local>) -> Self {
         report.into_boxed_error()
