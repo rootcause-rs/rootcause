@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added a compatibility module for error-stack v0.8 (behind the `compat-error-stack08` feature flag) [#191](https://github.com/rootcause-rs/rootcause/pull/191).
 - `MainReport` now implements `From` for all errors, so `?` can be used on any error in a `main` function that returns `Result<(), MainReport>` [#198](https://github.com/rootcause-rs/rootcause/pull/198).
 - `ReportAttachmentRef::format_inner_with_parent` for formatting an attachment with parent-report context. [#163](https://github.com/rootcause-rs/rootcause/pull/163).
+- `From<Report>` for `Box<dyn Error>`, so that `?`, `bail!` and `.context()` work with the default `Report` in functions that return a `Box<dyn Error>`. Previously this only worked for `Box<dyn Error + Send + Sync>`. This can break type inference: if `Report::new(error)?` no longer compiles in such a function, use `report!(error)` or `Report::new_sendsync(error)` instead.
 - Constructors and `with_*` methods for `ContextFormattingStyle` and `AttachmentFormattingStyle`, and `AttachmentParent::new` [#146](https://github.com/rootcause-rs/rootcause/issues/146).
 
 ### Changed
@@ -25,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AttachmentFormattingPlacement` and `BacktraceEntry` are now `#[non_exhaustive]` [#146](https://github.com/rootcause-rs/rootcause/issues/146).
 - `BacktraceCollector::new_from_env` in `rootcause-backtrace` now respects `RUST_BACKTRACE=0`, and does not capture backtraces. Set the new field `enabled` to `true` to capture them anyway. `attach_backtrace` still always captures one.
 - `ReportMut::attach` and `ReportMut::attach_custom` are no longer `#[must_use]`, since they modify the report in place.
+- `ReportAttachment::downcast_unchecked` is now called `downcast_attachment_unchecked`, like the same method on `ReportAttachmentRef` and `ReportAttachmentMut`.
 
 ### Fixed
 
