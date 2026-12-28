@@ -1,160 +1,149 @@
-//! Compatibility and interoperability with other error handling libraries.
+//! Conversions to and from the errors of other libraries.
 //!
-//! # Overview
+//! You can adopt rootcause one function at a time. Functions that use rootcause
+//! can call functions that use another library, and the other way around.
 //!
-//! This module provides integration with popular error handling libraries in
-//! the Rust ecosystem, enabling seamless interoperability and gradual migration
-//! paths. Each submodule offers bidirectional conversion traits and utilities
-//! for working with rootcause alongside other error handling approaches.
+//! To convert one function, change its return type to `Result<T, Report>`, and
+//! call [`into_rootcause`] on the results of functions that still use the other
+//! library. The [`anyhow_migration.rs`] example converts a small program in
+//! five steps.
 //!
-//! # Available Integrations
+//! | Module            | Converts to and from             | Feature                |
+//! | ----------------- | -------------------------------- | ---------------------- |
+//! | [`anyhow1`]       | [`anyhow::Error`]                | `compat-anyhow1`       |
+//! | [`boxed_error`]   | `Box<dyn Error>`                 | none                   |
+//! | [`error_stack08`] | [`error_stack::Report`]          | `compat-error-stack08` |
+//! | [`eyre06`]        | [`eyre::Report`]                 | `compat-eyre06`        |
 //!
-//! - [`anyhow1`] - Integration with the `anyhow` 1.x error handling library
-//!   (requires the `compat-anyhow1` feature flag)
-//! - [`boxed_error`] - Convert reports to and from boxed error trait objects
-//!   (`Box<dyn Error>` and `Box<dyn Error + Send + Sync>`)
-//! - [`error_stack08`] - Integration with the `error-stack` 0.8.x error
-//!   handling library (requires the `compat-error-stack08` feature flag)
-//! - [`eyre06`] - Integration with the `eyre` 0.6.x error handling library
-//!   (requires the `compat-eyre06` feature flag)
+//! This module also has [`MainReport`], for returning a report from `main`.
 //!
-//! # When to Use Compatibility Modules
+//! # Converting errors
 //!
-//! These compatibility modules are useful when:
-//! - **Migrating incrementally**: Gradually adopt rootcause in an existing
-//!   codebase without rewriting everything at once
-//! - **Interoperating with dependencies**: Call libraries that use different
-//!   error handling approaches from your rootcause-based code
-//! - **Mixed codebases**: Work in projects where different parts use different
-//!   error handling strategies
-//! - **Evaluating rootcause**: Try out rootcause features while maintaining
-//!   compatibility with your existing error handling
-//!
-//! # Design Philosophy
-//!
-//! Each compatibility module aims to provide:
-//! - **Bidirectional conversions**: Convert errors in both directions to
-//!   support flexible integration patterns
-//! - **Information preservation**: Maintain error context and formatting across
-//!   conversions where possible
-//! - **Ergonomic APIs**: Use familiar Rust patterns like `From`/`Into` traits
-//!   and extension traits with descriptive method names
-//!
-//! # Examples
-//!
-//! Here's how to use the [`IntoRootcause`] trait to convert external errors:
+//! Use [`into_rootcause`] to convert an error, or a `Result` that contains one,
+//! to rootcause. In the other direction, the `?` operator converts a [`Report`]
+//! to an [`anyhow::Error`], an [`eyre::Report`] or a `Box<dyn Error + Send +
+//! Sync>`:
 //!
 //! ```
+//! # #[cfg(feature = "compat-anyhow1")] {
 //! use rootcause::prelude::*;
 //!
-//! # #[cfg(feature = "compat-anyhow1")] {
-//! // Call an anyhow-based function from rootcause code
-//! fn legacy_function() -> anyhow::Result<String> {
-//!     anyhow::bail!("something went wrong");
+//! fn old_parser(input: &str) -> anyhow::Result<u32> {
+//!     Ok(input.parse()?)
 //! }
 //!
-//! fn new_function() -> Result<String, Report> {
-//!     // Convert seamlessly using .into_rootcause()
-//!     let value = legacy_function().into_rootcause()?;
+//! // Calls a function that uses anyhow
+//! fn new_loader(input: &str) -> Result<u32, Report> {
+//!     let value: u32 = old_parser(input)
+//!         .into_rootcause()
+//!         .context("Invalid setting")?;
 //!     Ok(value)
 //! }
+//!
+//! // Calls a function that uses rootcause
+//! fn old_main(input: &str) -> anyhow::Result<u32> {
+//!     let value: u32 = new_loader(input)?;
+//!     Ok(value)
+//! }
+//!
+//! let output: String = old_main("seven").unwrap_err().to_string();
+//! assert!(output.contains("● Invalid setting"));
+//! assert!(output.contains("● invalid digit found in string"));
 //! # }
 //! ```
 //!
-//! The [`IntoRootcause`] trait is available for all supported external error
-//! types, making it easy to integrate them with rootcause.
+//! The methods of the other library, such as anyhow's `context`, are not
+//! available on a `Result<T, Report>`, because [`Report`] does not implement
+//! [`Error`](core::error::Error). Convert the `Result` first, with a method
+//! such as [`into_anyhow`](anyhow1::IntoAnyhow::into_anyhow).
 //!
-//! See the individual module documentation for detailed integration guides and
-//! migration strategies.
+//! The conversions from rootcause have some limits:
+//!
+//! - A [`Local`] report can only be converted to a
+//!   `Box<dyn Error>`.
+//! - To convert the default [`Report`] to a `Box<dyn Error>`, use
+//!   [`Report::into_local`] first.
+//! - For error-stack, `?` only works for one return type. See
+//!   [`error_stack08`].
+//!
+//! # What a conversion keeps
+//!
+//! The converted error contains the original one as a single value. This
+//! affects code that searches for a specific error, or that prints a short
+//! message:
+//!
+//! - After a conversion to rootcause, the report has one context, which is the
+//!   whole original error. To find an [`io::Error`](std::io::Error) that was
+//!   converted from anyhow, search for an [`anyhow::Error`], and then use its
+//!   `downcast_ref` method.
+//! - After a conversion from rootcause, the other library sees one error
+//!   without a source. To get the report back with all of its contexts and
+//!   attachments, downcast the error to [`ReportAsError`].
+//! - If you format an error that was converted from rootcause with `{}`, you
+//!   get the whole report, on several lines. An [`anyhow::Error`] normally only
+//!   prints its outermost message.
+//!
+//! # Using two libraries in one module
+//!
+//! If a module imports both `rootcause::prelude::*` and [`anyhow::Context`] or
+//! [`eyre::WrapErr`], most calls to `.context()` are ambiguous and do not
+//! compile. An import of `error_stack::ResultExt` hides the trait with the same
+//! name in the prelude, so `.context()` is not found.
+//!
+//! In both cases, import the trait of the other library inside the functions
+//! that still use it.
+//!
+//! [`anyhow_migration.rs`]: https://github.com/rootcause-rs/rootcause/blob/main/examples/anyhow_migration.rs
+//! [`eyre::WrapErr`]: ::eyre::WrapErr
+//! [`anyhow::Error`]: ::anyhow::Error
+//! [`anyhow::Context`]: ::anyhow::Context
+//! [`error_stack::Report`]: ::error_stack08::Report
+//! [`into_rootcause`]: IntoRootcause::into_rootcause
 
 use crate::{
     IntoReport, Report, ReportRef,
     markers::{self, Cloneable, Dynamic, Local},
 };
 
-/// A trait for converting external error types into rootcause [`Report`]s.
+/// Converts the errors of other libraries to a [`Report`].
 ///
-/// This trait provides a standardized way to convert errors from other error
-/// handling libraries into rootcause reports. It's designed to be implemented
-/// by compatibility modules for different error handling libraries.
-///
-/// The trait provides the `.into_rootcause()` method, which can convert both
-/// individual error values and `Result` types. This makes it easy to integrate
-/// external error types with rootcause's error handling.
-///
-/// # When to Use
-///
-/// Use this trait when you need to:
-/// - Call functions that return errors from other libraries while using
-///   rootcause for your own error handling
-/// - Migrate incrementally from another error handling approach to rootcause
-/// - Integrate with dependencies that use different error handling libraries
-///
-/// # Implementations
-///
-/// This trait is implemented by compatibility modules for specific error
-/// handling libraries:
-/// - [`anyhow1`] module provides implementations for [`anyhow::Error`] and
-///   [`anyhow::Result<T>`]
-/// - [`error_stack08`] module provides implementations for
-///   [`error_stack::Report<C>`] and `Result<T, error_stack::Report<C>>`
-/// - [`eyre06`] module provides implementations for [`eyre::Report`] and
-///   [`eyre::Result<T>`]
-///
-/// [`anyhow::Error`]: ::anyhow::Error
-/// [`anyhow::Result<T>`]: ::anyhow::Result
-/// [`error_stack::Report<C>`]: ::error_stack08::Report
+/// It is implemented for the error types that are listed in the [module
+/// documentation](self), and for each `Result` that contains one of them.
+/// Errors that implement `Error + Send + Sync` do not need it, because the `?`
+/// operator converts them.
 ///
 /// # Examples
 ///
-/// ```
-/// use rootcause::prelude::*;
+/// Collecting the errors of several calls:
 ///
-/// # #[cfg(feature = "compat-anyhow1")] {
-/// // Converting an anyhow Result to a rootcause Result
-/// fn uses_anyhow() -> anyhow::Result<i32> {
-///     Ok(42)
+/// ```
+/// use std::error::Error;
+///
+/// use rootcause::{prelude::*, report_collection::ReportCollection};
+///
+/// fn send(address: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
+///     Err(format!("Mailbox is full: {address}"))?
 /// }
 ///
-/// fn uses_rootcause() -> Result<i32, Report> {
-///     let value = uses_anyhow().into_rootcause()?;
-///     Ok(value)
+/// let mut failures = ReportCollection::new();
+/// for address in ["ann@example.com", "bo@example.com"] {
+///     if let Err(error) = send(address) {
+///         let report: Report = error.into_rootcause();
+///         failures.push(report.into_cloneable());
+///     }
 /// }
-/// # }
-/// ```
-///
-/// ```
-/// use rootcause::prelude::*;
-///
-/// # #[cfg(feature = "compat-anyhow1")] {
-/// // Converting an individual error
-/// let external_error = anyhow::anyhow!("database connection failed");
-/// let report: Report = external_error.into_rootcause();
-/// # }
+/// assert_eq!(failures.len(), 2);
 /// ```
 pub trait IntoRootcause {
-    /// The type produced by the conversion.
-    ///
-    /// For error types, this is typically [`Report`]. For `Result` types, this
-    /// is typically `Result<T, Report>`.
+    /// The converted type, which is a [`Report`], or a `Result` that contains
+    /// one.
     type Output;
 
-    /// Converts this value into a rootcause type.
+    /// Converts an error to a report, or the error of a `Result`.
     ///
-    /// The specific behavior depends on the type being converted:
-    /// - For error types: wraps the error in a [`Report`]
-    /// - For `Result` types: converts the error variant while preserving the
-    ///   success value
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::compat::IntoRootcause;
-    ///
-    /// let boxed: Box<dyn std::error::Error + Send + Sync> =
-    ///     Box::new(std::io::Error::from(std::io::ErrorKind::NotFound));
-    /// let report: rootcause::Report = boxed.into_rootcause();
-    /// ```
+    /// This runs the [report creation hooks](crate::hooks::report_creation),
+    /// which by default add the location of the caller.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn into_rootcause(self) -> Self::Output;
 }
@@ -186,32 +175,38 @@ pub mod error_stack08;
 #[cfg_attr(docsrs, doc(cfg(feature = "compat-eyre06")))]
 pub mod eyre06;
 
-/// A wrapper that adapts a rootcause [`Report`] to implement
-/// [`core::error::Error`].
+/// A [`Report`] that implements [`Error`](core::error::Error).
 ///
-/// This type is used internally by compatibility modules to convert rootcause
-/// reports into error types that can be used with external error handling
-/// libraries. It wraps a cloneable, sendable report and delegates formatting
-/// and error trait implementations to the underlying report.
+/// This is the type that other libraries see after a conversion from rootcause.
+/// Downcast an error to this type to get the report back. The type parameters
+/// have to match. The default is right for anyhow, eyre and `Box<dyn Error +
+/// Send + Sync>`. Use `ReportAsError<Dynamic, Local>` for a `Box<dyn Error>`,
+/// and `ReportAsError<C>` for a `Report<C>` that was converted to error-stack.
 ///
-/// You typically don't need to use this type directly - it's used automatically
-/// by conversion traits like [`anyhow1::IntoAnyhow`] and
-/// [`error_stack08::IntoErrorStack`].
+/// You can also create one with `ReportAsError::from(report)`, to pass a report
+/// to a function that requires an [`Error`](core::error::Error).
 ///
-/// # Type Parameters
-///
-/// - `C`: The context type of the wrapped report
+/// The [`source`](core::error::Error::source) is always `None`, because the
+/// formatted output already contains the whole report.
 ///
 /// # Examples
 ///
 /// ```
-/// use rootcause::{Report, compat::ReportAsError};
+/// use std::error::Error;
 ///
-/// fn requires_error_trait(err: impl std::error::Error) {}
+/// use rootcause::{compat::ReportAsError, prelude::*};
 ///
-/// let report: Report<std::io::Error> = Report::new_sendsync(std::io::Error::from(std::io::ErrorKind::NotFound));
-/// let as_error = ReportAsError(report.into_cloneable());
-/// requires_error_trait(as_error);
+/// fn check(quota: u32) -> Result<(), Box<dyn Error + Send + Sync>> {
+///     Err(report!("Quota exceeded").attach(quota))?
+/// }
+///
+/// let error: Box<dyn Error + Send + Sync> = check(100).unwrap_err();
+/// let ReportAsError(report) = error.downcast_ref::<ReportAsError>().unwrap();
+/// let quota: Option<&u32> = report
+///     .attachments()
+///     .iter()
+///     .find_map(|attachment| attachment.downcast_inner());
+/// assert_eq!(quota, Some(&100));
 /// ```
 pub struct ReportAsError<C: ?Sized + 'static = Dynamic, T: 'static = markers::SendSync>(
     pub Report<C, markers::Cloneable, T>,
@@ -249,41 +244,45 @@ impl<C: ?Sized, T> From<ReportRef<'_, C, markers::Cloneable, T>> for ReportAsErr
     }
 }
 
-/// Utility wrapper type for pretty-printing reports when returning
-/// `Result<(), Report>` from main.
+/// The error type for a `main` function that returns a report.
 ///
-/// When returning a `Result` value from `main`, the error will always be formatted
-/// with [`Debug`](core::fmt::Debug)-formatting, which results in `Debug`-formatting
-/// for attachments and contexts. For context see the [`Termination`](std::process::Termination) trait.
+/// If `main` returns an error, Rust prints it with `{:?}`. For a plain
+/// [`Report`], this also formats the contexts and attachments with `{:?}`,
+/// which for example adds quotes around strings. A [`MainReport`] is always
+/// formatted with `{}`.
 ///
-/// This wrapper ensures `Display`-formatting of a report when returned from main.
+/// The `?` operator converts reports, and errors that implement
+/// [`Error`](core::error::Error), to a [`MainReport`]. For a `Box<dyn Error>`,
+/// and for the errors of other libraries, call [`into_rootcause`] first.
+///
+/// [`into_rootcause`]: IntoRootcause::into_rootcause
+///
+/// # Examples
 ///
 /// ```should_panic
-/// # use rootcause::compat::MainReport;
-/// # use rootcause::bail;
+/// use rootcause::{compat::MainReport, prelude::*};
+///
 /// fn main() -> Result<(), MainReport> {
-///     bail!("Oh no!")
+///     Err(report!("Port is in use").attach("port: 80"))?
 /// }
 /// ```
 ///
-/// ```output
-///  ● Oh no!         ← {}-formatted string
-///  ╰ <some path>
+/// This prints:
+///
+/// ```text
+/// Error:
+///  ● Port is in use
+///  ├ src/main.rs:4
+///  ╰ port: 80
 /// ```
 ///
-/// Contrast and compare:
+/// With `Result<(), Report>`, it would print:
 ///
-/// ```should_panic
-/// # use rootcause::Report;
-/// # use rootcause::bail;
-/// fn main() -> Result<(), Report> {
-///     bail!("Oh no!")
-/// }
-/// ```
-///
-/// ```output
-///  ● "Oh no!"       ← {:?}-formatted string
-///  ╰ <some path>    ← locations are always {}-formatted
+/// ```text
+/// Error:
+///  ● "Port is in use"
+///  ├ src/main.rs:4
+///  ╰ "port: 80"
 /// ```
 #[derive(Clone)]
 #[repr(transparent)]

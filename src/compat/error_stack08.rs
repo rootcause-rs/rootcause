@@ -1,27 +1,20 @@
-//! Bidirectional integration with the [`error-stack`] 0.8.x error handling
-//! library.
+//! Conversions to and from [`error-stack`] 0.8.x.
 //!
-//! This module specifically supports `error-stack` version 0.8.x. To enable
-//! this integration, add the `compat-error-stack08` feature flag to your
-//! `Cargo.toml`.
+//! This requires the `compat-error-stack08` feature. See the
+//! [`compat`](crate::compat) module for how to convert errors, and for what a
+//! conversion keeps.
 //!
-//! # Overview
+//! Unlike the other conversions, these keep the type of the context:
 //!
-//! This module provides seamless interoperability between rootcause [`Report`]s
-//! and [`error_stack::Report`], supporting conversions in both directions.
-//! This is useful when:
-//! - Migrating from error-stack to rootcause incrementally
-//! - Working with libraries that use error-stack for error handling
-//! - Integrating rootcause into an existing error-stack-based codebase
-//! - Calling error-stack-based APIs from rootcause code (and vice versa)
+//! - An `error_stack::Report<C>` is converted to a
+//!   `Report<error_stack::Report<C>>`.
+//! - A `Report<C>` is converted to an `error_stack::Report<ReportAsError<C>>`.
 //!
-//! Conversions preserve error information and formatting, allowing you to mix
-//! both error handling approaches seamlessly.
+//! If you format a converted report with `{}`, the output contains the contexts
+//! of the error-stack report, but not its attachments. Use `{:?}` to include
+//! them.
 //!
-//! # Converting from error-stack to Rootcause
-//!
-//! Use the [`IntoRootcause`] trait to convert error-stack
-//! reports into rootcause reports:
+//! # Examples
 //!
 //! ```
 //! # use error_stack08 as error_stack;
@@ -29,112 +22,43 @@
 //!
 //! use rootcause::prelude::*;
 //!
-//! fn error_stack_function() -> Result<String, error_stack::Report<io::Error>> {
-//!     Err(error_stack::Report::new(io::Error::from(
-//!         io::ErrorKind::NotFound,
-//!     )))
-//! }
+//! let error = error_stack::Report::new(io::Error::from(io::ErrorKind::NotFound))
+//!     .attach("path: avatar.png");
+//! let report: Report<error_stack::Report<io::Error>> = error.into_rootcause();
 //!
-//! fn rootcause_function() -> Result<String, Report> {
-//!     // Convert error_stack result to rootcause result
-//!     let value = error_stack_function().into_rootcause()?;
-//!     Ok(value)
-//! }
+//! let original: &error_stack::Report<io::Error> = report.current_context();
+//! assert_eq!(original.current_context().kind(), io::ErrorKind::NotFound);
+//!
+//! assert!(!report.to_string().contains("path: avatar.png"));
+//! assert!(format!("{report:?}").contains("path: avatar.png"));
 //! ```
 //!
-//! You can also convert individual [`error_stack::Report`] values:
-//!
-//! ```
-//! # use error_stack08 as error_stack;
-//! use rootcause::prelude::*;
-//!
-//! let es_report = error_stack::Report::new(std::io::Error::from(std::io::ErrorKind::NotFound));
-//! let report: Report<_> = es_report.into_rootcause();
-//!
-//! // The report preserves error-stack's formatting
-//! println!("{}", report);
-//! ```
-//!
-//! # Converting from Rootcause to error-stack
-//!
-//! Use the [`IntoErrorStack`] trait to convert rootcause reports into
-//! error-stack reports:
+//! The `?` operator only converts a `Report<C>` to an
+//! `error_stack::Report<ReportAsError<C>>`. If your function returns another
+//! context type, convert the `Result` and then use `change_context`:
 //!
 //! ```
 //! # use error_stack08 as error_stack;
-//! use rootcause::{compat::error_stack08::IntoErrorStack, prelude::*};
+//! use error_stack::ResultExt;
+//! use rootcause::{Report, compat::error_stack08::IntoErrorStack, report};
 //!
-//! fn rootcause_function() -> Result<String, Report> {
-//!     Err(report!("database connection failed"))
+//! #[derive(Debug, thiserror::Error)]
+//! #[error("Failed to resize the image")]
+//! struct ResizeError;
+//!
+//! fn decode() -> Result<(), Report> {
+//!     Err(report!("Unsupported format"))
 //! }
 //!
-//! // The ? operator automatically converts Result<T, Report> to Result<T, error_stack::Report>
-//! fn error_stack_function()
-//! -> Result<String, error_stack::Report<rootcause::compat::ReportAsError>> {
-//!     rootcause_function().into_error_stack()?;
-//!     Ok("success".to_string())
-//! }
-//! ```
-//!
-//! You can also convert individual [`Report`] values:
-//!
-//! ```
-//! # use error_stack08 as error_stack;
-//! use rootcause::{compat::error_stack08::IntoErrorStack, prelude::*};
-//!
-//! let report = report!("operation failed").attach("debug info");
-//! let es_report: error_stack::Report<_> = report.into_error_stack();
-//!
-//! // The error-stack report preserves the report's formatting
-//! println!("{}", es_report);
-//! ```
-//!
-//! Or using the `From` trait directly:
-//!
-//! ```
-//! # use error_stack08 as error_stack;
-//! use rootcause::prelude::*;
-//!
-//! let report: Report = report!("operation failed");
-//! let es_report: error_stack::Report<_> = report.into();
-//!
-//! // The error-stack report preserves the report's formatting
-//! println!("{}", es_report);
-//! ```
-//!
-//! The `From` trait also works with the `?` operator for automatic conversion:
-//!
-//! ```
-//! # use error_stack08 as error_stack;
-//! use rootcause::prelude::*;
-//!
-//! fn rootcause_function() -> Result<String, Report> {
-//!     Err(report!("something failed"))
+//! fn resize() -> Result<(), error_stack::Report<ResizeError>> {
+//!     decode().into_error_stack().change_context(ResizeError)
 //! }
 //!
-//! fn error_stack_function()
-//! -> Result<String, error_stack::Report<rootcause::compat::ReportAsError>> {
-//!     // The ? operator automatically converts Report to error_stack::Report
-//!     rootcause_function()?;
-//!     Ok("success".to_string())
-//! }
+//! let error: error_stack::Report<ResizeError> = resize().unwrap_err();
+//! assert!(format!("{error:?}").contains("● Unsupported format"));
 //! ```
 //!
-//! # Handler Behavior
-//!
-//! The [`ErrorStackHandler`] delegates to error-stack's own formatting
-//! implementation, ensuring that converted reports display exactly as they
-//! would in pure error-stack code. This includes:
-//! - Display formatting via [`error_stack::Report`]'s [`Display`](core::fmt::Display) implementation
-//! - Debug formatting via [`error_stack::Report`]'s [`Debug`](core::fmt::Debug) implementation
-//! - Source chain navigation via the context's
-//!   [`source`](core::error::Error::source) method
-//!
-//! When converting from rootcause to error-stack, the entire [`Report`]
-//! structure (including all contexts and attachments) is preserved and
-//! formatted according to rootcause's formatting rules.
-//!
-//! [`error-stack`]: error_stack
+//! [`error-stack`]: ::error_stack08
 
 use core::marker::PhantomData;
 
@@ -147,37 +71,14 @@ use crate::{
     markers::{self, SendSync},
 };
 
-/// A custom handler for [`error_stack::Report`] that delegates to
-/// error-stack's own formatting.
+/// The handler that [`into_rootcause`] uses for an [`error_stack::Report`].
 ///
-/// This handler ensures that [`error_stack::Report`] objects display
-/// identically whether they're used directly or wrapped in a rootcause
-/// [`Report`]. You typically don't need to use this handler directly - it's
-/// used automatically by the [`IntoRootcause`] trait.
+/// For `{}`, it uses the format `{:#}` of error-stack, which contains all
+/// contexts. For `{:?}`, it uses the `{:?}` format of error-stack, which also
+/// contains the attachments.
 ///
-/// # Implementation Details
-///
-/// - **Display**: Uses [`error_stack::Report`]'s [`Display`](core::fmt::Display) implementation
-/// - **Debug**: Uses [`error_stack::Report`]'s [`Debug`](core::fmt::Debug) implementation
-/// - **Source**: Uses the current context's
-///   [`source`](core::error::Error::source) method to traverse the error chain
-/// - **Formatting style**: Matches the report's formatting function (Display or
-///   Debug)
-///
-/// # Examples
-///
-/// ```
-/// # use error_stack08 as error_stack;
-/// use rootcause::{Report, compat::error_stack08::ErrorStackHandler};
-///
-/// let es_report = error_stack::Report::new(std::io::Error::from(std::io::ErrorKind::NotFound));
-/// let report: Report<_> = Report::new_custom::<ErrorStackHandler<_>>(es_report);
-/// ```
-///
-/// # Type Parameters
-///
-/// - `C`: The context type of the error-stack report, which must implement
-///   `Error + Send + Sync + 'static`
+/// [`into_rootcause`]: crate::compat::IntoRootcause::into_rootcause
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub struct ErrorStackHandler<C>(PhantomData<C>);
 
 impl<C> ContextHandler<error_stack::Report<C>> for ErrorStackHandler<C>
@@ -215,99 +116,21 @@ where
     }
 }
 
-/// A trait for converting rootcause [`Report`]s into [`error_stack::Report`].
+/// Converts a [`Report`], or a `Result` that contains one, to error-stack.
 ///
-/// This trait provides the `.into_error_stack()` method for converting
-/// rootcause reports into error-stack reports. It's implemented for both
-/// [`Report`] and [`Result<T, Report>`], making it easy to call
-/// error-stack-based APIs from rootcause code.
-///
-/// The conversion wraps the entire report structure inside an
-/// [`error_stack::Report`], preserving all contexts, attachments, and
-/// formatting behavior.
-///
-/// # Examples
-///
-/// ## Converting a Result
-///
-/// ```
-/// # use error_stack08 as error_stack;
-/// use rootcause::{compat::error_stack08::IntoErrorStack, prelude::*};
-///
-/// fn uses_rootcause() -> Result<i32, Report> {
-///     Err(report!("failed"))
-/// }
-///
-/// fn uses_error_stack() -> Result<i32, error_stack::Report<rootcause::compat::ReportAsError>> {
-///     let value = uses_rootcause().into_error_stack()?;
-///     Ok(value)
-/// }
-/// ```
-///
-/// ## Converting a Report
-///
-/// ```
-/// # use error_stack08 as error_stack;
-/// use rootcause::{compat::error_stack08::IntoErrorStack, prelude::*};
-///
-/// let report = report!("operation failed").attach("debug info");
-/// let es_report: error_stack::Report<_> = report.into_error_stack();
-///
-/// // The error-stack report displays the full rootcause structure
-/// println!("{}", es_report);
-/// ```
-///
-/// ## Using `From` Instead
-///
-/// You can also use the `From` trait for explicit conversions:
-///
-/// ```
-/// # use error_stack08 as error_stack;
-/// use rootcause::prelude::*;
-///
-/// let report: Report = report!("error");
-/// let es_report: error_stack::Report<_> = report.into();
-/// ```
-///
-/// # Type Parameters
-///
-/// - `C`: The context type parameter of the rootcause report. When converting,
-///   the report will be wrapped as an
-///   [`error_stack::Report<ReportAsError<C>>`].
+/// This is only implemented for [`SendSync`] reports. [`From`] is also
+/// implemented, so `?` works in a function that returns an
+/// `error_stack::Report<ReportAsError<C>>`. For other context types, see the
+/// [module documentation](self).
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub trait IntoErrorStack<C: ?Sized> {
-    /// The type produced by the conversion.
-    ///
-    /// - For [`Report`]: produces
-    ///   [`error_stack::Report<ReportAsError<C>>`](error_stack::Report)
-    /// - For [`Result<T, Report>`]: produces `Result<T,
-    ///   error_stack::Report<ReportAsError<C>>>`
+    /// The converted type, which is an [`error_stack::Report`], or a `Result`
+    /// that contains one.
     type Output;
 
-    /// Converts this value into an error-stack type.
-    ///
-    /// For [`Report`], this wraps the report in an error-stack report using
-    /// [`ReportAsError`] as the context type. For [`Result<T, Report>`], this
-    /// converts the error variant while preserving the success value.
-    ///
-    /// The report is wrapped in a [`ReportAsError`] adapter that implements
-    /// [`core::error::Error`], allowing it to be used as the context type in
-    /// an error-stack report.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use error_stack08 as error_stack;
-    /// use rootcause::{compat::error_stack08::IntoErrorStack, prelude::*};
-    ///
-    /// // Convert a result
-    /// let result: Result<i32, Report> = Ok(42);
-    /// let converted: Result<i32, error_stack::Report<_>> = result.into_error_stack();
-    /// assert_eq!(converted.unwrap(), 42);
-    ///
-    /// // Convert a report
-    /// let report: Report = report!("failed");
-    /// let es_report: error_stack::Report<_> = report.into_error_stack();
-    /// ```
+    /// Converts a report to an [`error_stack::Report`], or the error of a
+    /// `Result`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     #[track_caller]
     fn into_error_stack(self) -> Self::Output;
 }

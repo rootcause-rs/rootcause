@@ -1,166 +1,60 @@
-//! Bidirectional integration with the [`anyhow`] 1.x error handling library.
+//! Conversions to and from [`anyhow`] 1.x.
 //!
-//! This module specifically supports `anyhow` version 1.x. To enable this
-//! integration, add the `compat-anyhow1` feature flag to your `Cargo.toml`.
+//! This requires the `compat-anyhow1` feature. See the
+//! [`compat`](crate::compat) module for how to convert errors, and for what a
+//! conversion keeps.
 //!
-//! # Overview
+//! # Examples
 //!
-//! This module provides seamless interoperability between rootcause [`Report`]s
-//! and [`anyhow::Error`], supporting conversions in both directions. This is
-//! useful when:
-//! - Migrating from anyhow to rootcause incrementally
-//! - Working with libraries that use anyhow for error handling
-//! - Integrating rootcause into an existing anyhow-based codebase
-//! - Calling anyhow-based APIs from rootcause code (and vice versa)
-//!
-//! Conversions preserve error information and formatting, allowing you to mix
-//! both error handling approaches seamlessly.
-//!
-//! # Converting from Anyhow to Rootcause
-//!
-//! Use the [`IntoRootcause`] trait to convert anyhow
-//! errors into reports:
+//! Finding an error that was converted from anyhow:
 //!
 //! ```
-//! use rootcause::{compat::anyhow1::IntoAnyhow, prelude::*};
+//! use std::io;
 //!
-//! fn anyhow_function() -> anyhow::Result<String> {
-//!     anyhow::bail!("something went wrong");
-//! }
-//!
-//! fn rootcause_function() -> Result<String, Report> {
-//!     // Convert anyhow::Result to Result<T, Report>
-//!     let value = anyhow_function().into_rootcause()?;
-//!     Ok(value)
-//! }
-//! ```
-//!
-//! You can also convert individual [`anyhow::Error`] values:
-//!
-//! ```
 //! use rootcause::prelude::*;
 //!
-//! let anyhow_error: anyhow::Error = anyhow::anyhow!("failed to connect");
-//! let report: Report = anyhow_error.into_rootcause();
-//!
-//! // The report preserves anyhow's formatting
-//! println!("{}", report);
-//! ```
-//!
-//! # Converting from Rootcause to Anyhow
-//!
-//! Use the [`IntoAnyhow`] trait to convert reports into anyhow errors:
-//!
-//! ```
-//! use rootcause::{compat::anyhow1::IntoAnyhow, prelude::*};
-//!
-//! fn rootcause_function() -> Result<String, Report> {
-//!     Err(report!("database connection failed"))
+//! fn is_file_missing(report: &Report) -> bool {
+//!     report
+//!         .iter_downcast_context::<anyhow::Error>()
+//!         .filter_map(|error| error.downcast_ref::<io::Error>())
+//!         .any(|error| error.kind() == io::ErrorKind::NotFound)
 //! }
 //!
-//! fn anyhow_function() -> anyhow::Result<String> {
-//!     // Convert Result<T, Report> to anyhow::Result<T>
-//!     let value = rootcause_function().into_anyhow()?;
-//!     Ok(value)
-//! }
+//! let error = anyhow::Error::new(io::Error::from(io::ErrorKind::NotFound));
+//! let report: Report = error.context("No settings").into_rootcause();
+//! assert!(is_file_missing(&report));
 //! ```
 //!
-//! Or using the `From` trait directly:
-//!
-//! ```
-//! use rootcause::prelude::*;
-//!
-//! let report: Report = report!("operation failed");
-//! let anyhow_error: anyhow::Error = report.into();
-//!
-//! // The anyhow error preserves the report's formatting
-//! println!("{}", anyhow_error);
-//! ```
-//!
-//! The `From` trait also works with the `?` operator for automatic conversion:
-//!
-//! ```
-//! use rootcause::prelude::*;
-//!
-//! fn rootcause_function() -> Result<String, Report> {
-//!     Err(report!("something failed"))
-//! }
-//!
-//! fn anyhow_function() -> anyhow::Result<String> {
-//!     // The ? operator automatically converts Report to anyhow::Error
-//!     rootcause_function()?;
-//!     Ok("success".to_string())
-//! }
-//! ```
-//!
-//! # Using Anyhow's Context Trait
-//!
-//! **Note:** You cannot use [`anyhow::Context`] directly on `Result<T, Report>`
-//! because [`Report`] does not implement [`core::error::Error`]. To use
-//! anyhow's `.context()` method with rootcause reports, you need to convert to
-//! anyhow first:
+//! Using anyhow's `context` method on a `Result<T, Report>`:
 //!
 //! ```
 //! use anyhow::Context;
-//! use rootcause::{Report, compat::anyhow1::IntoAnyhow};
+//! use rootcause::{Report, compat::anyhow1::IntoAnyhow, report};
 //!
-//! fn rootcause_function() -> Result<String, Report> {
-//!     Err(rootcause::report!("connection failed"))
+//! fn connect() -> Result<(), Report> {
+//!     Err(report!("The server is offline"))
 //! }
 //!
-//! fn anyhow_function() -> anyhow::Result<String> {
-//!     // First convert to anyhow, then use anyhow's .context()
-//!     let value = rootcause_function()
-//!         .into_anyhow()
-//!         .context("Failed to fetch data")?;
-//!     Ok(value)
+//! fn synchronize() -> anyhow::Result<()> {
+//!     connect().into_anyhow().context("Failed to synchronize")
 //! }
+//!
+//! let error: anyhow::Error = synchronize().unwrap_err();
+//! assert_eq!(error.to_string(), "Failed to synchronize");
+//! assert!(format!("{error:?}").contains("● The server is offline"));
 //! ```
-//!
-//! # Handler Behavior
-//!
-//! The [`AnyhowHandler`] delegates to anyhow's own formatting implementation,
-//! ensuring that converted errors display exactly as they would in pure anyhow
-//! code. This includes:
-//! - Display formatting via [`anyhow::Error`]'s [`Display`](core::fmt::Display) implementation
-//! - Debug formatting via [`anyhow::Error`]'s [`Debug`](core::fmt::Debug) implementation
-//! - Source chain navigation via [`anyhow::Error`]'s
-//!   [`source`](core::error::Error::source) method
-//!
-//! When converting from rootcause to anyhow, the entire [`Report`] structure
-//! (including all contexts and attachments) is preserved and formatted
-//! according to rootcause's formatting rules.
 
 use rootcause_internals::handlers::{ContextFormattingStyle, ContextHandler, FormattingFunction};
 
 use super::IntoRootcause;
 use crate::{Report, compat::ReportAsError, markers};
 
-/// A custom handler for [`anyhow::Error`] that delegates to anyhow's own
-/// formatting.
+/// The handler that [`into_rootcause`] uses for an [`anyhow::Error`].
 ///
-/// This handler ensures that [`anyhow::Error`] objects display identically
-/// whether they're used directly or wrapped in a rootcause [`Report`]. You
-/// typically don't need to use this handler directly - it's used automatically
-/// by the [`IntoRootcause`] trait.
+/// It uses the formatting of the original error, and shows its sources.
 ///
-/// # Implementation Details
-///
-/// - **Display**: Uses [`anyhow::Error`]'s [`Display`](core::fmt::Display) implementation
-/// - **Debug**: Uses [`anyhow::Error`]'s [`Debug`](core::fmt::Debug) implementation
-/// - **Source**: Uses [`anyhow::Error`]'s [`source`](core::error::Error::source)
-///   method to traverse the error chain
-/// - **Formatting style**: Matches the report's formatting function (Display or
-///   Debug)
-///
-/// # Examples
-///
-/// ```
-/// use rootcause::{Report, compat::anyhow1::AnyhowHandler};
-///
-/// let anyhow_err = anyhow::anyhow!("operation failed");
-/// let report = Report::new_sendsync_custom::<AnyhowHandler>(anyhow_err);
-/// ```
+/// [`into_rootcause`]: crate::compat::IntoRootcause::into_rootcause
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Copy, Clone, Debug)]
 pub struct AnyhowHandler;
 
@@ -202,83 +96,20 @@ impl IntoRootcause for anyhow::Error {
     }
 }
 
-/// A trait for converting rootcause [`Report`]s into [`anyhow::Error`].
+/// Converts a [`Report`], or a `Result` that contains one, to anyhow.
 ///
-/// This trait provides the `.into_anyhow()` method for converting rootcause
-/// reports into anyhow errors. It's implemented for both [`Report`] and
-/// [`Result<T, Report>`], making it easy to call anyhow-based APIs from
-/// rootcause code.
-///
-/// The conversion wraps the entire report structure inside an
-/// [`anyhow::Error`], preserving all contexts, attachments, and formatting
-/// behavior.
-///
-/// # Examples
-///
-/// ## Converting a Result
-///
-/// ```
-/// use rootcause::{compat::anyhow1::IntoAnyhow, prelude::*};
-///
-/// fn uses_rootcause() -> Result<i32, Report> {
-///     Err(report!("failed"))
-/// }
-///
-/// fn uses_anyhow() -> anyhow::Result<i32> {
-///     let value = uses_rootcause().into_anyhow()?;
-///     Ok(value)
-/// }
-/// ```
-///
-/// ## Converting a Report
-///
-/// ```
-/// use rootcause::{compat::anyhow1::IntoAnyhow, prelude::*};
-///
-/// let report = report!("operation failed").attach("debug info");
-/// let anyhow_err: anyhow::Error = report.into_anyhow();
-///
-/// // The anyhow error displays the full report structure
-/// println!("{}", anyhow_err);
-/// ```
-///
-/// ## Using `From` Instead
-///
-/// You can also use the `From` trait for explicit conversions:
-///
-/// ```
-/// use rootcause::{compat::anyhow1::IntoAnyhow, prelude::*};
-///
-/// let report: Report = report!("error");
-/// let anyhow_err: anyhow::Error = report.into();
-/// ```
+/// This is only implemented for [`SendSync`](markers::SendSync) reports.
+/// [`From`] is also implemented, so you can use `?` or `.into()` instead. This
+/// method is useful to call a method of anyhow on the result. See the [module
+/// documentation](self) for an example.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub trait IntoAnyhow {
-    /// The type produced by the conversion.
-    ///
-    /// - For [`Report`]: produces [`anyhow::Error`]
-    /// - For [`Result<T, Report>`]: produces [`anyhow::Result<T>`]
+    /// The converted type, which is an [`anyhow::Error`], or a `Result` that
+    /// contains one.
     type Output;
 
-    /// Converts this value into an anyhow type.
-    ///
-    /// For [`Report`], this wraps the report in an [`anyhow::Error`]. For
-    /// [`Result<T, Report>`], this converts the error variant while preserving
-    /// the success value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rootcause::{compat::anyhow1::IntoAnyhow, prelude::*};
-    ///
-    /// // Convert a result
-    /// let result: Result<i32, Report> = Ok(42);
-    /// let converted: anyhow::Result<i32> = result.into_anyhow();
-    /// assert_eq!(converted.unwrap(), 42);
-    ///
-    /// // Convert a report
-    /// let report: Report = report!("failed");
-    /// let anyhow_err: anyhow::Error = report.into_anyhow();
-    /// ```
+    /// Converts a report to an [`anyhow::Error`], or the error of a `Result`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     fn into_anyhow(self) -> Self::Output;
 }
 

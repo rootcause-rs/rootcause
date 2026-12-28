@@ -1,116 +1,64 @@
-//! Convert rootcause [`Report`]s into boxed error trait objects.
+//! Conversions to and from `Box<dyn Error>`.
 //!
-//! # Overview
+//! See the [`compat`](crate::compat) module for how to convert errors, and for
+//! what a conversion keeps.
 //!
-//! This module provides conversion utilities for transforming rootcause
-//! [`Report`]s into standard Rust error trait objects (`Box<dyn Error>`). This
-//! is useful when:
-//! - Integrating with APIs that expect `Box<dyn Error>`
-//! - Converting to standardized error types for external consumption
-//! - Working with error handling patterns that use trait objects
-//! - Providing a uniform error interface across different error types
+//! The boxed type depends on the thread safety of the report:
 //!
-//! The conversion preserves the report's formatting and error information while
-//! wrapping it in a standard error trait object that can be used with any code
-//! expecting `Box<dyn Error>`.
+//! | Report                             | Boxed error                      |
+//! | ---------------------------------- | -------------------------------- |
+//! | [`SendSync`] (the default)         | `Box<dyn Error + Send + Sync>`   |
+//! | [`Local`]                          | `Box<dyn Error>`                 |
 //!
-//! # Converting from Rootcause to Boxed Errors
+//! To return a [`SendSync`] report from a function that uses `Box<dyn Error>`,
+//! use [`Report::into_local`] first.
 //!
-//! Use the [`IntoBoxedError`] trait to convert reports into boxed error trait
-//! objects:
+//! In the other direction, a `Box<dyn Error>` is converted to a [`Local`]
+//! report. The `?` operator cannot convert that to the default [`Report`].
+//! Change the old function to return `Box<dyn Error + Send + Sync>`, or let the
+//! new one return a `Report<Dynamic, Mutable, Local>`.
+//!
+//! # Examples
+//!
+//! ```
+//! use std::error::Error;
+//!
+//! use rootcause::{Report, report};
+//!
+//! fn validate() -> Result<(), Report> {
+//!     Err(report!("The title is empty"))
+//! }
+//!
+//! fn publish() -> Result<(), Box<dyn Error + Send + Sync>> {
+//!     validate()?;
+//!     Ok(())
+//! }
+//!
+//! fn publish_plain() -> Result<(), Box<dyn Error>> {
+//!     validate().map_err(Report::into_local)?;
+//!     Ok(())
+//! }
+//!
+//! assert!(publish().unwrap_err().to_string().contains("● The title is empty"));
+//! assert!(publish_plain().unwrap_err().to_string().contains("● The title is empty"));
+//! ```
+//!
+//! Storing the error instead of returning it:
 //!
 //! ```
 //! use std::error::Error;
 //!
 //! use rootcause::{compat::boxed_error::IntoBoxedError, prelude::*};
 //!
-//! fn rootcause_function() -> Result<String, Report> {
-//!     Err(report!("database connection failed"))
+//! struct PrintJob {
+//!     last_error: Option<Box<dyn Error + Send + Sync>>,
 //! }
 //!
-//! fn boxed_error_function() -> Result<String, Box<dyn Error + Send + Sync>> {
-//!     // Convert Result<T, Report> to Result<T, Box<dyn Error + Send + Sync>>
-//!     let value = rootcause_function().into_boxed_error()?;
-//!     Ok(value)
-//! }
-//! ```
-//!
-//! You can also convert individual [`Report`] values:
-//!
-//! ```
-//! use std::error::Error;
-//!
-//! use rootcause::{compat::boxed_error::IntoBoxedError, prelude::*};
-//!
-//! let report: Report = report!("operation failed").attach("debug info");
-//! let boxed_err: Box<dyn Error + Send + Sync> = report.into_boxed_error();
-//!
-//! // The boxed error preserves the report's formatting
-//! println!("{}", boxed_err);
-//! ```
-//!
-//! # Thread Safety
-//!
-//! The type of boxed error depends on the thread safety marker:
-//! - [`SendSync`] reports convert to `Box<dyn Error + Send + Sync>`
-//! - [`Local`] reports convert to `Box<dyn Error>`
-//!
-//! This ensures that the resulting boxed error respects the thread safety
-//! constraints of the original report.
-//!
-//! ```
-//! use std::{error::Error, rc::Rc};
-//!
-//! use rootcause::{compat::boxed_error::IntoBoxedError, markers::Local, prelude::*};
-//!
-//! // SendSync report becomes Box<dyn Error + Send + Sync>
-//! let send_sync_report: Report = report!("network error");
-//! let send_sync_boxed: Box<dyn Error + Send + Sync> = send_sync_report.into_boxed_error();
-//!
-//! // Local report becomes Box<dyn Error>
-//! let local_report: Report<_, _, Local> =
-//!     report!("local error").into_local().attach(Rc::new("data"));
-//! let local_boxed: Box<dyn Error> = local_report.into_boxed_error();
-//! ```
-//!
-//! # Converting from Boxed Errors to Rootcause
-//!
-//! Use the [`IntoRootcause`] trait to convert boxed errors into reports:
-//!
-//! ```
-//! use std::error::Error;
-//!
-//! use rootcause::prelude::*;
-//!
-//! fn uses_boxed_error() -> Result<String, Box<dyn Error + Send + Sync>> {
-//!     Err("something failed".into())
-//! }
-//!
-//! fn uses_rootcause() -> Result<String, Report> {
-//!     // Convert to rootcause report
-//!     let value = uses_boxed_error().into_rootcause()?;
-//!     Ok(value)
-//! }
-//! ```
-//!
-//! # Using `From` Trait
-//!
-//! The `From` trait is also implemented for direct conversions:
-//!
-//! ```
-//! use std::error::Error;
-//!
-//! use rootcause::prelude::*;
-//!
-//! let report: Report = report!("failed");
-//! let boxed_err: Box<dyn Error + Send + Sync> = report.into();
-//!
-//! // The ? operator works automatically
-//! fn convert_automatically() -> Result<(), Box<dyn Error + Send + Sync>> {
-//!     let _report: Report = report!("error");
-//!     // Automatic conversion via ?
-//!     Err(_report)?
-//! }
+//! let report: Report = report!("The printer is offline");
+//! let job = PrintJob {
+//!     last_error: Some(report.into_boxed_error()),
+//! };
+//! # assert!(job.last_error.unwrap().to_string().contains("● The printer is offline"));
 //! ```
 
 use alloc::boxed::Box;
@@ -124,32 +72,12 @@ use crate::{
     markers::{self, Dynamic, Local, SendSync},
 };
 
-/// A custom handler for boxed error trait objects that delegates to the
-/// underlying error's formatting.
+/// The handler that [`into_rootcause`] uses for boxed errors.
 ///
-/// This handler ensures that boxed errors (`Box<dyn Error>` and `Box<dyn Error
-/// + Send + Sync>`) display identically whether they're used directly or
-/// wrapped in a rootcause [`Report`]. You typically don't need to use this
-/// handler directly - it's used automatically by the [`IntoRootcause`] trait.
+/// It uses the formatting of the original error, and shows its sources.
 ///
-/// # Implementation Details
-///
-/// - **Display**: Uses the boxed error's [`Display`](core::fmt::Display) implementation
-/// - **Debug**: Uses the boxed error's [`Debug`](core::fmt::Debug) implementation
-/// - **Source**: Uses the boxed error's [`source`](core::error::Error::source)
-///   method to traverse the error chain
-/// - **Formatting style**: Matches the report's formatting function (Display or
-///   Debug)
-///
-/// # Examples
-///
-/// ```
-/// use rootcause::{Report, compat::boxed_error::BoxedErrorHandler};
-///
-/// let boxed: Box<dyn std::error::Error + Send + Sync> =
-///     Box::new(std::io::Error::from(std::io::ErrorKind::NotFound));
-/// let report = Report::new_sendsync_custom::<BoxedErrorHandler>(boxed);
-/// ```
+/// [`into_rootcause`]: crate::compat::IntoRootcause::into_rootcause
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 #[derive(Copy, Clone, Debug)]
 pub struct BoxedErrorHandler;
 
@@ -207,99 +135,19 @@ impl ContextHandler<Box<dyn Error>> for BoxedErrorHandler {
     }
 }
 
-/// A trait for converting rootcause [`Report`]s into boxed error trait objects.
+/// Converts a [`Report`], or a `Result` that contains one, to a boxed error.
 ///
-/// This trait provides the `.into_boxed_error()` method for converting
-/// rootcause reports into standard Rust error trait objects. It's implemented
-/// for both [`Report`] and [`Result<T, Report>`], making it easy to integrate
-/// with APIs that expect `Box<dyn Error>`.
-///
-/// The specific type of boxed error depends on the thread safety marker:
-/// - [`SendSync`] reports convert to `Box<dyn Error + Send + Sync>`
-/// - [`Local`] reports convert to `Box<dyn Error>`
-///
-/// # Examples
-///
-/// ## Converting a Result with SendSync Report
-///
-/// ```
-/// use std::error::Error;
-///
-/// use rootcause::{compat::boxed_error::IntoBoxedError, prelude::*};
-///
-/// fn uses_rootcause() -> Result<i32, Report> {
-///     Err(report!("failed"))
-/// }
-///
-/// fn uses_boxed_error() -> Result<i32, Box<dyn Error + Send + Sync>> {
-///     let value = uses_rootcause().into_boxed_error()?;
-///     Ok(value)
-/// }
-/// ```
-///
-/// ## Converting a Local Report
-///
-/// ```
-/// use std::{error::Error, rc::Rc};
-///
-/// use rootcause::{compat::boxed_error::IntoBoxedError, markers::Local, prelude::*};
-///
-/// let local_report: Report<_, _, Local> = report!("error").into_local().attach(Rc::new("data"));
-/// let boxed_err: Box<dyn Error> = local_report.into_boxed_error();
-///
-/// // The boxed error displays the full report structure
-/// println!("{}", boxed_err);
-/// ```
-///
-/// ## Using `From` Instead
-///
-/// You can also use the `From` trait for explicit conversions:
-///
-/// ```
-/// use std::error::Error;
-///
-/// use rootcause::prelude::*;
-///
-/// let report: Report = report!("error");
-/// let boxed_err: Box<dyn Error + Send + Sync> = report.into();
-/// ```
+/// [`From`] is also implemented, so you can use `?` or `.into()` instead. See
+/// the [module documentation](self) for an example, and for the type of the
+/// boxed error.
+#[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
 pub trait IntoBoxedError {
-    /// The type produced by the conversion.
-    ///
-    /// - For [`Report<_, _, SendSync>`]: produces `Box<dyn Error + Send +
-    ///   Sync>`
-    /// - For [`Report<_, _, Local>`]: produces `Box<dyn Error>`
-    /// - For [`Result<T, Report<_, _, SendSync>>`]: produces `Result<T, Box<dyn
-    ///   Error + Send + Sync>>`
-    /// - For [`Result<T, Report<_, _, Local>>`]: produces `Result<T, Box<dyn
-    ///   Error>>`
+    /// The converted type, which is a boxed error, or a `Result` that contains
+    /// one.
     type Output;
 
-    /// Converts this value into a boxed error type.
-    ///
-    /// For [`Report`], this wraps the report in a boxed error trait object. For
-    /// [`Result<T, Report>`], this converts the error variant while preserving
-    /// the success value.
-    ///
-    /// The thread safety of the resulting boxed error matches the thread safety
-    /// of the original report.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use std::error::Error;
-    ///
-    /// use rootcause::{compat::boxed_error::IntoBoxedError, prelude::*};
-    ///
-    /// // Convert a result
-    /// let result: Result<i32, Report> = Ok(42);
-    /// let converted: Result<i32, Box<dyn Error + Send + Sync>> = result.into_boxed_error();
-    /// assert_eq!(converted.unwrap(), 42);
-    ///
-    /// // Convert a report
-    /// let report: Report = report!("failed");
-    /// let boxed_err: Box<dyn Error + Send + Sync> = report.into_boxed_error();
-    /// ```
+    /// Converts a report to a boxed error, or the error of a `Result`.
+    #[cfg_attr(nightly_extra_checks, allow(rustdoc::missing_doc_code_examples))]
     fn into_boxed_error(self) -> Self::Output;
 }
 
