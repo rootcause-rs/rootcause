@@ -8,7 +8,7 @@ Converts [rootcause](https://docs.rs/rootcause) reports to reports that only con
 
 This is useful to:
 
-- Send a `Local` report to another thread. A preformatted report is always `Send + Sync`.
+- Send a `Local` report to another thread. The report that `preformat` returns is always `Send + Sync`.
 - Modify a `Cloneable` report. A preformatted report is a new report, so it is always `Mutable`.
 - Keep the text of the values as it is now. For example, the spans of `rootcause-tracing` are formatted when a report is printed, so they can contain values that were recorded after the error.
 
