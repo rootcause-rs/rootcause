@@ -344,7 +344,7 @@ impl RootcauseTracingEnvOptions {
             let mut span_leafs_only = false;
 
             if let Some(var) = std::env::var_os("ROOTCAUSE_TRACING") {
-                for v in var.to_string_lossy().split(',') {
+                for v in var.to_string_lossy().split(',').map(str::trim) {
                     if v.eq_ignore_ascii_case("leafs") {
                         span_leafs_only = true;
                     }

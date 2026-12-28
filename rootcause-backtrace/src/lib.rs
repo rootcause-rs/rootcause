@@ -608,7 +608,7 @@ impl RootcauseEnvOptions {
             let mut show_full_path = rust_backtrace_full;
             let mut backtrace_leafs_only = false;
             if let Some(var) = std::env::var_os("ROOTCAUSE_BACKTRACE") {
-                for v in var.to_string_lossy().split(',') {
+                for v in var.to_string_lossy().split(',').map(str::trim) {
                     if v.eq_ignore_ascii_case("leafs") {
                         backtrace_leafs_only = true;
                     } else if v.eq_ignore_ascii_case("full_paths") {
@@ -854,6 +854,10 @@ impl Backtrace {
                 });
             }
         }
+
+        // A note about omitted frames and the frame after it are added together, so
+        // there can be one entry too many
+        entries.truncate(filter.max_entry_count);
 
         while let Some(last) = entries.last() {
             match last {
