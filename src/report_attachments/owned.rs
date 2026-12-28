@@ -56,10 +56,8 @@ mod limit_field_access {
     ///
     /// let mut outdated: Report = report!("The driver is outdated").attach("version: 2");
     /// outdated.attachments_mut().extend(platform());
-    /// # assert!(missing.to_string().contains(&format!("os: {OS}
-    /// ")));
-    /// # assert!(outdated.to_string().ends_with(&format!("arch: {ARCH}
-    /// ")));
+    /// # assert!(missing.to_string().contains(&format!("os: {OS}\n")));
+    /// # assert!(outdated.to_string().ends_with(&format!("arch: {ARCH}\n")));
     /// ```
     #[repr(transparent)]
     pub struct ReportAttachments<ThreadSafety: 'static = SendSync> {
