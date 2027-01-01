@@ -82,6 +82,45 @@
 //!   get the whole report, on several lines. An [`anyhow::Error`] normally only
 //!   prints its outermost message.
 //!
+//! # Reports inside other error types
+//!
+//! A [`Report`] can be a field of an error type that uses `thiserror` 2, with
+//! `#[from]`, `#[source]` or `#[error(transparent)]`:
+//!
+//! ```
+//! use rootcause::prelude::*;
+//!
+//! #[derive(Debug, thiserror::Error)]
+//! enum AppError {
+//!     #[error("Failed to load the settings")]
+//!     Settings(#[from] Report),
+//! }
+//!
+//! fn load() -> Result<(), Report> {
+//!     Err(report!("Connection refused"))?
+//! }
+//!
+//! fn start() -> Result<(), AppError> {
+//!     load()?;
+//!     Ok(())
+//! }
+//! # use std::error::Error;
+//! # let error = start().unwrap_err();
+//! # assert_eq!(error.to_string(), "Failed to load the settings");
+//! # assert!(error.source().unwrap().to_string().contains("● Connection refused"));
+//! ```
+//!
+//! This is useful while you migrate a large codebase. In new code, use a
+//! `Report<AppError>` instead, which keeps the contexts and attachments
+//! accessible at every level.
+//!
+//! The source is formatted as the whole report. Do not also include the field in
+//! the message, or the report can be shown twice.
+//!
+//! With other derive macros, such as `derive_more` or `snafu`, use a
+//! `Box<dyn Error + Send + Sync>` as the field, and convert the report with
+//! `.into()`.
+//!
 //! # Using two libraries in one module
 //!
 //! If both `rootcause::prelude::*` and [`anyhow::Context`] or [`eyre::WrapErr`]
